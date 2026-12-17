@@ -4,14 +4,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT_DIR="$(pwd)"
 APP_BUNDLE="$PROJECT_DIR/dist/PocketPulse.app"
-ICONSET_DIR="$PROJECT_DIR/.build/AppIcon.iconset"
+CACHE_ROOT="${POCKETPULSE_BUILD_DIR:-$HOME/Library/Caches/PocketPulse-NC03}"
+SCRATCH_DIR="$CACHE_ROOT/swift-build"
+ICONSET_DIR="$CACHE_ROOT/AppIcon.iconset"
 
 echo "🛑 清理旧版本进程..."
 pkill -9 -x PocketPulse 2>/dev/null || true
 
 echo "🚀 [1/4] 正在编译 PocketPulse v1.7.0 (Universal arm64 + x86_64)..."
-BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
-swift build -c release --arch arm64 --arch x86_64
+BIN_PATH="$(swift build --scratch-path "$SCRATCH_DIR" -c release --arch arm64 --arch x86_64 --show-bin-path)"
+swift build --scratch-path "$SCRATCH_DIR" -c release --arch arm64 --arch x86_64
 
 echo "🎨 [2/4] 正在生成 macOS 高清毛玻璃程序坞图标 (AppIcon.icns)..."
 rm -rf "$ICONSET_DIR"

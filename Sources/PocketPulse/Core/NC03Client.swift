@@ -1338,6 +1338,39 @@ public actor NC03Client {
         return (res["retcode"]?.intValue ?? -1) == 0
     }
 
+    /// Sends a graceful power-off command across NC03 / MeiG GoAhead shutdown endpoints.
+    public func shutdownDevice() async throws -> Bool {
+        let candidates: [(path: String, body: [String: String])] = [
+            ("action/shutdown", [:]),
+            ("action/poweroff", [:]),
+            ("action/power_off", [:]),
+            ("action/device_shutdown", [:]),
+            ("action/device_poweroff", [:]),
+            ("action/device_set_poweroff", ["device_poweroff": "1"])
+        ]
+
+        var lastError: Error?
+        for candidate in candidates {
+            do {
+                let res = try await postWriteJSON(path: candidate.path, bodyObj: candidate.body)
+                if (res["retcode"]?.intValue ?? -1) == 0 {
+                    return true
+                }
+            } catch let err as NSError {
+                lastError = err
+                // Probe next route only when the firmware responds that this route is unsupported/not found
+                if err.domain == "NC03HTTP" && (err.code == 404 || err.code == 405 || err.code == 501) {
+                    continue
+                }
+                break
+            }
+        }
+        if let lastError {
+            throw lastError
+        }
+        return false
+    }
+
     public func setPowerSavingMode(_ mode: String) async throws -> Bool {
         var reqs: [[String: Any]] = [
             [

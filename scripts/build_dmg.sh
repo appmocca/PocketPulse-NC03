@@ -7,7 +7,7 @@ APP_BUNDLE="$PROJECT_DIR/dist/PocketPulse.app"
 VERSION="$(defaults read "$APP_BUNDLE/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "1.6.0")"
 DMG_NAME="PocketPulse-NC03-v${VERSION}.dmg"
 DMG_PATH="$PROJECT_DIR/dist/$DMG_NAME"
-STAGING_DIR="$PROJECT_DIR/.build/dmg_staging"
+STAGING_DIR="${POCKETPULSE_BUILD_DIR:-$HOME/Library/Caches/PocketPulse-NC03}/dmg_staging"
 
 if [[ ! -d "$APP_BUNDLE" ]]; then
     echo "❌ Missing $APP_BUNDLE — run ./scripts/build_and_run.sh first." >&2

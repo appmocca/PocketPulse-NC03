@@ -5,8 +5,9 @@ cd "$(dirname "$0")/.."
 PROJECT_DIR="$(pwd)"
 IOS_DIR="$PROJECT_DIR/ios"
 DIST_DIR="$PROJECT_DIR/dist"
-BUILD_OUT="$IOS_DIR/build/ipa"
-PAYLOAD_DIR="$IOS_DIR/build/Payload"
+IOS_BUILD_ROOT="${POCKETPULSE_BUILD_DIR:-$HOME/Library/Caches/PocketPulse-NC03}/ios-build"
+BUILD_OUT="$IOS_BUILD_ROOT/ipa"
+PAYLOAD_DIR="$IOS_BUILD_ROOT/Payload"
 VERSION="1.7.0"
 IPA_PATH="$DIST_DIR/PocketPulse-NC03-iOS-v${VERSION}.ipa"
 
@@ -44,7 +45,7 @@ rm -rf "$PAYLOAD_DIR/PocketPulse.app/_CodeSignature"
 rm -f "$PAYLOAD_DIR/PocketPulse.app/embedded.mobileprovision"
 
 rm -f "$IPA_PATH"
-(cd "$IOS_DIR/build" && zip -qry "$IPA_PATH" Payload)
+(cd "$IOS_BUILD_ROOT" && zip -qry "$IPA_PATH" Payload)
 
 rm -rf "$PAYLOAD_DIR"
 echo "✨ [4/4] Packaged IPA:"

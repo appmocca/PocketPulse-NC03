@@ -12,6 +12,9 @@ public enum StatusBarRenderer {
         isDarkMenuBar: Bool = true
     ) -> NSImage {
         let totalWidth: CGFloat = {
+            if !isConnected {
+                return densityMode == .ultraCompact ? 48.0 : 74.0
+            }
             switch densityMode {
             case .ultraCompact: return 48.0
             case .compact:      return 82.0
@@ -24,6 +27,40 @@ public enum StatusBarRenderer {
         let image = NSImage(size: size, flipped: false) { _ in
             let primaryColor = isDarkMenuBar ? NSColor.white : NSColor.black
             let secondaryColor = primaryColor.withAlphaComponent(0.76)
+
+            if !isConnected {
+                let mutedBarColor = primaryColor.withAlphaComponent(0.24)
+                let slashColor = NSColor.systemOrange.withAlphaComponent(0.95)
+                let labelColor = primaryColor.withAlphaComponent(0.84)
+
+                // Dimmed 4-bar signal glyph with diagonal slash
+                for i in 0..<4 {
+                    let barH = CGFloat(3.0 + Double(i) * 1.8)
+                    let barRect = NSRect(x: CGFloat(2.0 + Double(i) * 3.3), y: 6.8, width: 2.3, height: barH)
+                    mutedBarColor.setFill()
+                    NSBezierPath(roundedRect: barRect, xRadius: 0.7, yRadius: 0.7).fill()
+                }
+                let slash = NSBezierPath()
+                slash.move(to: NSPoint(x: 1.5, y: 6.0))
+                slash.line(to: NSPoint(x: 15.0, y: 16.5))
+                slash.lineWidth = 1.35
+                slash.lineCapStyle = .round
+                slashColor.setStroke()
+                slash.stroke()
+
+                let lostText = (densityMode == .ultraCompact) ? "LOST" : "LOST CONN"
+                let fontSize: CGFloat = (densityMode == .ultraCompact) ? 8.4 : 8.7
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+                    .foregroundColor: labelColor
+                ]
+                let textSize = (lostText as NSString).size(withAttributes: attrs)
+                let textX = 17.0 + max(0, (totalWidth - 17.0 - textSize.width) * 0.5)
+                let textY = (height - textSize.height) * 0.5
+                (lostText as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: attrs)
+                return true
+            }
+
             // Vivid Apple Electric Blue/Cyan for active signal bars so it's crystal clear (never washed-out grey)
             let activeBlue = NSColor(calibratedRed: 0.14, green: 0.70, blue: 1.0, alpha: 1.0)
             let inactiveBarColor = activeBlue.withAlphaComponent(0.22)

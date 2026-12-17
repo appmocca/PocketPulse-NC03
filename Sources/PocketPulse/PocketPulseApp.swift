@@ -30,6 +30,14 @@ public final class DashboardViewModel: ObservableObject {
             onStatusBarNeedsRedraw?()
         }
     }
+    @Published public var appTheme: AppTheme = .liquidGlass {
+        didSet {
+            if !isPreviewInstance {
+                UserDefaults.standard.set(appTheme.rawValue, forKey: "appTheme_v18")
+            }
+            GlisseThemeStore.shared.theme = appTheme
+        }
+    }
     @Published public var densityMode: MenuBarDensityMode = .compact {
         didSet {
             if !isPreviewInstance {
@@ -125,6 +133,11 @@ public final class DashboardViewModel: ObservableObject {
             if let savedMode = UserDefaults.standard.string(forKey: "densityMode_v12"),
                let mode = MenuBarDensityMode(rawValue: savedMode) {
                 self.densityMode = mode
+            }
+            if let savedTheme = UserDefaults.standard.string(forKey: "appTheme_v18"),
+               let theme = AppTheme(rawValue: savedTheme) {
+                self.appTheme = theme
+                GlisseThemeStore.shared.theme = theme
             }
             self.hideDockIcon = UserDefaults.standard.bool(forKey: "hideDockIcon")
             self.savedPassword = ConfigStore.loadPassword() ?? ""
@@ -364,6 +377,15 @@ public final class DashboardViewModel: ObservableObject {
             failMsg: t("远程重启失败", "Reboot failed"),
             refreshAfter: false
         ) { try await self.nc03Client.rebootDevice() }
+    }
+
+    public func shutdownRouter() async {
+        await runControlAction(
+            taskTitle: t("正在发送远程关机指令...", "Sending power-off command..."),
+            successMsg: t("关机指令已发送，NC03 即将关闭电源", "Power-off command sent; NC03 is shutting down"),
+            failMsg: t("远程关机失败", "Shutdown failed"),
+            refreshAfter: false
+        ) { try await self.nc03Client.shutdownDevice() }
     }
 
     public func updatePowerSavingMode(_ mode: String) async {

@@ -34,6 +34,7 @@ public struct ControlCenterSheet: View {
     // Confirmation dialogs for disruptive actions
     @State private var confirmPassthrough: Bool = false
     @State private var confirmReboot: Bool = false
+    @State private var confirmShutdown: Bool = false
     @State private var confirmDHCPToggle: Bool = false
     @State private var pendingDHCPTarget: Bool = false
 
@@ -163,6 +164,7 @@ public struct ControlCenterSheet: View {
             .padding(16)
         }
         .modifier(PreviewSheetFrameModifier(width: 500, height: isPreviewMode ? nil : 550))
+        .preferredColorScheme(vm.appTheme.preferredColorScheme)
         .onAppear {
             syncLocalDraftsFromSnapshot()
         }
@@ -184,6 +186,17 @@ public struct ControlCenterSheet: View {
             }
         } message: {
             Text(vm.t("设备将在约 30 秒内完成软重启，期间所有网络将短暂中断。", "The router will reboot within ~30s, briefly interrupting connectivity."))
+        }
+        .alert(vm.t("确认关闭 NC03 随身 Wi-Fi 电源？", "Power Off NC03 Pocket Router?"), isPresented: $confirmShutdown) {
+            Button(vm.t("取消", "Cancel"), role: .cancel) {}
+            Button(vm.t("立即关机", "Power Off"), role: .destructive) {
+                Task { await vm.shutdownRouter() }
+            }
+        } message: {
+            Text(vm.t(
+                "设备将立即关闭电源并断开网络；如需重新开机请按机身物理电源键（或接入 USB-C 供电触发插电自启）。",
+                "The router will power off immediately and disconnect; press the physical power button (or connect USB-C if Auto Power-On is enabled) to boot again."
+            ))
         }
         .alert(
             pendingDHCPTarget
@@ -587,6 +600,25 @@ public struct ControlCenterSheet: View {
                     )
                 }
             }
+
+            controlCard(title: vm.t("快速关机与重启", "Quick Power Controls"), icon: "power") {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vm.t("快速电源控制", "Quick Power Action"))
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text(vm.t("支持一键软重启或安全关闭 NC03 电源", "Soft reboot or safely power off your NC03 router"))
+                            .font(.system(size: 9.8))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    GlissePillButton(vm.t("重启设备", "Reboot"), icon: "arrow.counterclockwise", variant: .glass) {
+                        confirmReboot = true
+                    }
+                    GlissePillButton(vm.t("立即关机", "Power Off"), icon: "power", variant: .destructive) {
+                        confirmShutdown = true
+                    }
+                }
+            }
         }
     }
 
@@ -929,6 +961,22 @@ public struct ControlCenterSheet: View {
                     Spacer()
                     GlissePillButton(vm.t("重启设备", "Reboot"), icon: "arrow.counterclockwise", variant: .destructive) {
                         confirmReboot = true
+                    }
+                }
+
+                Divider().opacity(0.28)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vm.t("远程安全关机 NC03 路由器", "Remote Power Off NC03 Router"))
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text(vm.t("立即切断电源（需按机身电源键或插电唤醒）", "Powers off hardware immediately (wake via button or AC)"))
+                            .font(.system(size: 9.8))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    GlissePillButton(vm.t("立即关机", "Power Off"), icon: "power", variant: .destructive) {
+                        confirmShutdown = true
                     }
                 }
             }

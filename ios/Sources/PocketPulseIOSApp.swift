@@ -9,7 +9,7 @@ struct PocketPulseIOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootAdaptiveView(vm: vm, hinge: hinge)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(vm.appTheme.preferredColorScheme ?? .dark)
         }
         .onChange(of: scenePhase) { _, phase in
             vm.setAppActive(phase == .active)

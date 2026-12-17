@@ -41,7 +41,12 @@ public struct PopoverDashboardView: View {
     @State private var controlCenterTab: ControlCenterTab = .radio
     @State private var showInspector: Bool = false
     @State private var showClientsSheet: Bool = false
+    @State private var confirmShutdown: Bool = false
     @State private var passwordInput: String = ""
+
+    private var isRouterOnline: Bool {
+        vm.snapshot.isConnectedToNC03 || vm.isDemoBoostMode
+    }
     @State private var inspectorSearch: String = ""
     @State private var hoveredDay: DayThroughputRecord? = nil
 
@@ -58,16 +63,23 @@ public struct PopoverDashboardView: View {
             GlisseContainer(spacing: 10) {
                 VStack(spacing: 10) {
                     headerZone
-                    speedHeroZone
+                    if isRouterOnline {
+                        speedHeroZone
+                    }
                     unlimitedArenaZone
-                    dualTelemetryGridZone
-                    hardwareTelemetryBarZone
+                    if isRouterOnline {
+                        dualTelemetryGridZone
+                        hardwareTelemetryBarZone
+                    } else {
+                        latencyAndIPZone
+                    }
                     quickActionDockZone
                 }
                 .padding(13)
             }
         }
         .frame(width: 382)
+        .preferredColorScheme(vm.appTheme.preferredColorScheme)
         .sheet(isPresented: $showControlCenter) {
             ControlCenterSheet(vm: vm, initialTab: controlCenterTab)
                 .clampSheetToScreen()
@@ -83,6 +95,17 @@ public struct PopoverDashboardView: View {
         .sheet(isPresented: $showClientsSheet) {
             clientsSheet
                 .clampSheetToScreen()
+        }
+        .alert(vm.t("确认关闭 NC03 随身 Wi-Fi 电源？", "Power Off NC03 Pocket Router?"), isPresented: $confirmShutdown) {
+            Button(vm.t("取消", "Cancel"), role: .cancel) {}
+            Button(vm.t("立即关机", "Power Off"), role: .destructive) {
+                Task { await vm.shutdownRouter() }
+            }
+        } message: {
+            Text(vm.t(
+                "设备将立即关闭电源并断开网络；如需重新开机请按机身物理电源键（或接入 USB-C 供电触发插电自启）。",
+                "The router will power off immediately and disconnect; press the physical power button (or connect USB-C if Auto Power-On is enabled) to boot again."
+            ))
         }
     }
 
@@ -183,14 +206,24 @@ public struct PopoverDashboardView: View {
                     }
                     .buttonStyle(.plain)
                     .help(vm.t("在浏览器打开 192.168.0.1 管理后台", "Open 192.168.0.1 WebUI in browser"))
+
+                    Button {
+                        confirmShutdown = true
+                    } label: {
+                        Image(systemName: "power")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(vm.snapshot.isConnectedToNC03 ? GlissePalette.destructive : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(vm.t("快速关闭 NC03 电源", "Quick Power Off NC03"))
                 }
             }
 
             HStack(alignment: .center, spacing: 5) {
                 HStack(spacing: 5) {
-                    badgePill(vm.snapshot.localizedSimSlotBadge, tint: .cyan)
-                    badgePill(vm.snapshot.networkTypeBadge, tint: .blue)
-                    badgePill(vm.linkMedium.displayTitle, tint: .indigo)
+                    badgePill(vm.snapshot.localizedSimSlotBadge, tint: GlissePalette.cyan)
+                    badgePill(vm.snapshot.networkTypeBadge, tint: GlissePalette.fill)
+                    badgePill(vm.linkMedium.displayTitle, tint: GlissePalette.indigo)
                     if vm.isDemoBoostMode {
                         badgePill("DEMO", tint: .purple)
                     }
@@ -217,7 +250,7 @@ public struct PopoverDashboardView: View {
         }
     }
 
-    // MARK: - Zone 2: Live Dual-Waveform Speed Hero
+    // MARK: - Zone 2: Live Dual-Waveform Speed Hero (Connected / Demo Only)
     private var speedHeroZone: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
@@ -234,8 +267,8 @@ public struct PopoverDashboardView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Color.cyan.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.cyan)
+                            .background(GlissePalette.cyan.opacity(0.16), in: Capsule())
+                            .foregroundStyle(GlissePalette.cyan)
                     }
                     Text(ByteFormatter.speedString(vm.currentDownloadBps))
                         .font(.system(size: 22, weight: .bold, design: .rounded))
@@ -270,7 +303,7 @@ public struct PopoverDashboardView: View {
                     .interpolationMethod(.catmullRom)
                     .foregroundStyle(
                         LinearGradient(
-                            colors: [Color.cyan.opacity(0.42), Color.cyan.opacity(0.02)],
+                            colors: [GlissePalette.cyan.opacity(0.42), GlissePalette.cyan.opacity(0.02)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -283,7 +316,7 @@ public struct PopoverDashboardView: View {
                     )
                     .interpolationMethod(.catmullRom)
                     .lineStyle(StrokeStyle(lineWidth: 1.8))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(GlissePalette.cyan)
 
                     LineMark(
                         x: .value("Sec", idx),
@@ -292,7 +325,7 @@ public struct PopoverDashboardView: View {
                     )
                     .interpolationMethod(.catmullRom)
                     .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [3, 2]))
-                    .foregroundStyle(Color.indigo)
+                    .foregroundStyle(GlissePalette.indigo)
                 }
             }
             .chartXAxis(.hidden)
@@ -320,7 +353,7 @@ public struct PopoverDashboardView: View {
             HStack {
                 Label(vm.t("流量统计", "Data Usage"), systemImage: "infinity.circle.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(GlissePalette.cyan)
                     .lineLimit(1)
                 Spacer()
                 if let hovered = hoveredDay {
@@ -332,7 +365,7 @@ public struct PopoverDashboardView: View {
                     } else {
                         Text("\(hovered.dateKey.suffix(5)): \(ByteFormatter.volumeString(hovered.effectiveTotalBytes))")
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(GlissePalette.cyan)
                             .lineLimit(1)
                     }
                 } else {
@@ -371,7 +404,7 @@ public struct PopoverDashboardView: View {
                             ? Color.primary.opacity(0.025)
                             : (day.effectiveTotalBytes == 0
                                ? Color.primary.opacity(0.08)
-                               : Color.cyan.opacity(0.26 + 0.70 * ratio))
+                               : GlissePalette.cyan.opacity(0.26 + 0.70 * ratio))
                         )
                         .frame(height: 11)
                         .overlay(
@@ -379,7 +412,7 @@ public struct PopoverDashboardView: View {
                                 .strokeBorder(
                                     day.isFuture
                                     ? Color.primary.opacity(0.06)
-                                    : Color.white.opacity(day.effectiveTotalBytes > 0 ? 0.28 : 0.07),
+                                    : (day.effectiveTotalBytes > 0 ? GlissePalette.cyan.opacity(0.32) : GlissePalette.subtleBorder),
                                     lineWidth: 0.45
                                 )
                         )
@@ -448,10 +481,9 @@ public struct PopoverDashboardView: View {
         .bentoGlassCard()
     }
 
-    // MARK: - Zone 4: Dual Bento Grid (IP/Ping + RF/Clients, No Unsupported SMS Row)
+    // MARK: - Zone 4A: Dual Bento Grid (Connected / Demo: IP/Ping + RF/Clients)
     private var dualTelemetryGridZone: some View {
         HStack(alignment: .top, spacing: 9) {
-            // Left Card: Dual-Hop Ping + 3-Tier IP
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Label(vm.t("双跳延迟 & IP", "Latency & IP"), systemImage: "point.3.connected.trianglepath.dotted")
@@ -495,7 +527,6 @@ public struct PopoverDashboardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .bentoGlassCard()
 
-            // Right Card: RF Signal (Bottom-Aligned Blue Bars!) & Connected Clients & IPv6
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Label(vm.t("射频终端", "Radio"), systemImage: "antenna.radiowaves.left.and.right")
@@ -510,10 +541,10 @@ public struct PopoverDashboardView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Color.mint.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.mint)
+                            .background(GlissePalette.mint.opacity(0.16), in: Capsule())
+                            .foregroundStyle(GlissePalette.mint)
                     } else if let sinr = vm.snapshot.sinr {
-                        let sinrColor: Color = sinr >= 13 ? .green : (sinr >= 5 ? .cyan : (sinr >= 0 ? .orange : .red))
+                        let sinrColor: Color = sinr >= 13 ? GlissePalette.onGreen : (sinr >= 5 ? GlissePalette.cyan : (sinr >= 0 ? .orange : GlissePalette.destructive))
                         Text(String(format: "SINR %.1f dB", sinr))
                             .font(.system(size: 8.8, weight: .semibold, design: .monospaced))
                             .lineLimit(1)
@@ -529,8 +560,8 @@ public struct PopoverDashboardView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Color.blue.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.blue)
+                            .background(GlissePalette.fill.opacity(0.16), in: Capsule())
+                            .foregroundStyle(GlissePalette.fill)
                     }
                 }
 
@@ -540,14 +571,13 @@ public struct PopoverDashboardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    // FIXED: alignment: .bottom ensures ascending left-to-right stairs (▂▄▆█), identical to status bar
                     let activeCount = vm.snapshot.isConnectedToNC03 ? max(0, min(4, vm.snapshot.signalLevel)) : 0
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(0..<4, id: \.self) { idx in
                             RoundedRectangle(cornerRadius: 1.5)
                                 .fill(idx < activeCount
-                                      ? Color(red: 0.14, green: 0.70, blue: 1.0)
-                                      : Color.blue.opacity(0.18))
+                                      ? GlissePalette.cyan
+                                      : GlissePalette.cyan.opacity(0.20))
                                 .frame(width: 4.2, height: CGFloat(4.5 + Double(idx) * 2.5))
                         }
                     }
@@ -601,7 +631,56 @@ public struct PopoverDashboardView: View {
         }
     }
 
-    // MARK: - Compact Hardware Telemetry Bar
+    // MARK: - Zone 4B: Full-Width Latency & IP Card (Disconnected)
+    private var latencyAndIPZone: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label(vm.t("双跳延迟 & IP", "Latency & IP"), systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    maskIPs.toggle()
+                } label: {
+                    Image(systemName: maskIPs ? "eye.slash" : "eye")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(vm.t("切换敏感 IP 隐私打码", "Toggle sensitive IP masking"))
+            }
+
+            HStack(spacing: 12) {
+                pingRow(label: vm.t("内网网关", "Gateway LAN"), valueMs: vm.lanLatencyMs, thresholdGood: 8, thresholdWarn: 25)
+                Divider().frame(height: 12).opacity(0.35)
+                pingRow(label: vm.t("5G 基站公网", "5G WAN Hop"), valueMs: vm.wanLatencyMs, thresholdGood: 45, thresholdWarn: 95)
+            }
+
+            Divider().opacity(0.4)
+
+            ipCopyRow(title: vm.t("本机 LAN", "Local LAN"), raw: vm.localIP, mask: false)
+            ipCopyRow(
+                title: vm.snapshot.isCGNAT ? vm.t("WAN (内网)", "CGNAT WAN") : "WAN IP",
+                raw: vm.snapshot.wanIP,
+                mask: maskIPs
+            )
+            ipCopyRow(
+                title: "\(vm.publicIP.flagEmoji) \(vm.t("公网出口", "Public Exit"))",
+                raw: vm.publicIP.displayIP,
+                mask: maskIPs
+            )
+            if !vm.publicIP.locationSummary.isEmpty {
+                Text(vm.publicIP.locationSummary)
+                    .font(.system(size: 8.8))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .bentoGlassCard()
+    }
+
+    // MARK: - Compact Hardware Telemetry Bar (Connected / Demo Only)
     private var hardwareTelemetryBarZone: some View {
         HStack(spacing: 8) {
             Image(systemName: "cpu")
@@ -713,10 +792,10 @@ public struct PopoverDashboardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(7)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(GlissePalette.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                .strokeBorder(GlissePalette.subtleBorder, lineWidth: 0.5)
         )
     }
 
@@ -891,6 +970,7 @@ public struct PopoverDashboardView: View {
             .padding(16)
         }
         .frame(width: 480, height: 440)
+        .preferredColorScheme(vm.appTheme.preferredColorScheme)
     }
 
     private var clientsSheet: some View {
@@ -959,6 +1039,7 @@ public struct PopoverDashboardView: View {
             .padding(16)
         }
         .frame(width: 400, height: 330)
+        .preferredColorScheme(vm.appTheme.preferredColorScheme)
     }
 }
 
@@ -1009,10 +1090,10 @@ public struct SettingsSheetView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(GlissePalette.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+                                    .strokeBorder(GlissePalette.subtleBorder, lineWidth: 0.6)
                             )
                         } else {
                             SecureField(vm.t("输入 192.168.0.1 登录密码", "Enter 192.168.0.1 login password"), text: $passwordInput)
@@ -1071,6 +1152,20 @@ public struct SettingsSheetView: View {
                     .glisseCard(cornerRadius: 14, padding: 11)
 
                     VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(vm.t("外观主题 / Theme", "Theme / 主题"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer()
+                            GlisseOptionStrip(
+                                options: AppTheme.allCases.map { ($0, $0.displayTitle) },
+                                selection: $vm.appTheme
+                            )
+                        }
+
+                        Divider().opacity(0.28)
+
                         HStack {
                             Text(vm.t("界面语言 / Language", "Language / 语言"))
                                 .font(.system(size: 11, weight: .medium))
@@ -1152,6 +1247,7 @@ public struct SettingsSheetView: View {
             }
         }
         .frame(width: 432)
+        .preferredColorScheme(vm.appTheme.preferredColorScheme)
         .onAppear {
             passwordInput = vm.savedPassword
         }

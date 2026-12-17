@@ -128,6 +128,30 @@ public enum MenuBarDensityMode: String, CaseIterable, Identifiable {
     }
 }
 
+public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
+    case liquidGlass = "liquidGlass"
+    case titaniumAmber = "titaniumAmber"
+    case daylightPorcelain = "daylightPorcelain"
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .liquidGlass:       return L10n.t("液态玻璃", "Liquid Glass")
+        case .titaniumAmber:     return L10n.t("钛金琥珀", "Titanium")
+        case .daylightPorcelain: return L10n.t("极昼白瓷", "Porcelain")
+        }
+    }
+
+    public var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .liquidGlass:       return nil
+        case .titaniumAmber:     return .dark
+        case .daylightPorcelain: return .light
+        }
+    }
+}
+
 public struct NC03Snapshot: Sendable {
     public var isConnectedToNC03: Bool = false
     public var isLoggedIn: Bool = false

@@ -41,10 +41,28 @@ public enum PreviewShowcaseRenderer {
                 to: dirURL.appendingPathComponent("\(prefix)_settings.png")
             )
         }
+
+        // Render extra theme showcases for visual verification
+        for (slug, theme) in [("titanium", AppTheme.titaniumAmber), ("porcelain", AppTheme.daylightPorcelain)] {
+            vm.appLanguage = .zhHans
+            L10n.current = .zhHans
+            vm.appTheme = theme
+            try renderView(
+                PopoverDashboardView(vm: vm, isStandaloneWindow: true),
+                to: dirURL.appendingPathComponent("theme_\(slug)_dashboard.png"),
+                theme: theme
+            )
+            try renderView(
+                ControlCenterSheet(vm: vm, initialTab: .system, isPreviewMode: true),
+                to: dirURL.appendingPathComponent("theme_\(slug)_system.png"),
+                theme: theme
+            )
+        }
+        vm.appTheme = .liquidGlass
     }
 
-    private static func renderView<V: View>(_ content: V, to url: URL) throws {
-        let framed = studioFramed(content)
+    private static func renderView<V: View>(_ content: V, to url: URL, theme: AppTheme = .liquidGlass) throws {
+        let framed = studioFramed(content, theme: theme)
         let renderer = ImageRenderer(content: framed)
         renderer.scale = 2.0
         guard let cgImage = renderer.cgImage else {
@@ -66,27 +84,35 @@ public enum PreviewShowcaseRenderer {
         print("Rendered: \(url.path) (\(cgImage.width)x\(cgImage.height))")
     }
 
-    private static func studioFramed<V: View>(_ content: V) -> some View {
+    private static func studioFramed<V: View>(_ content: V, theme: AppTheme = .liquidGlass) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let tokens = GlisseThemeTokens.forTheme(theme)
+        let backdropColors: [Color] = {
+            switch theme {
+            case .liquidGlass:
+                return [Color(red: 0.035, green: 0.055, blue: 0.102), Color(red: 0.059, green: 0.102, blue: 0.176)]
+            case .titaniumAmber:
+                return [Color(red: 0.055, green: 0.048, blue: 0.043), Color(red: 0.098, green: 0.084, blue: 0.072)]
+            case .daylightPorcelain:
+                return [Color(red: 0.84, green: 0.89, blue: 0.95), Color(red: 0.92, green: 0.95, blue: 0.98)]
+            }
+        }()
         return ZStack {
             LinearGradient(
-                colors: [
-                    Color(red: 0.035, green: 0.055, blue: 0.102), // #090E1A
-                    Color(red: 0.059, green: 0.102, blue: 0.176)  // #0F1A2D
-                ],
+                colors: backdropColors,
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
             RadialGradient(
-                colors: [GlissePalette.cyan.opacity(0.14), Color.clear],
+                colors: [tokens.cyan.opacity(0.14), Color.clear],
                 center: UnitPoint(x: 0.14, y: 0.12),
                 startRadius: 0,
                 endRadius: 360
             )
 
             RadialGradient(
-                colors: [GlissePalette.indigo.opacity(0.14), Color.clear],
+                colors: [tokens.indigo.opacity(0.14), Color.clear],
                 center: UnitPoint(x: 0.88, y: 0.88),
                 startRadius: 0,
                 endRadius: 360
@@ -95,13 +121,13 @@ public enum PreviewShowcaseRenderer {
             content
                 .clipShape(shape)
                 .overlay(
-                    shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.85)
+                    shape.strokeBorder(tokens.isLight ? Color.white.opacity(0.85) : Color.white.opacity(0.22), lineWidth: 0.85)
                 )
-                .shadow(color: Color.black.opacity(0.55), radius: 22, y: 12)
+                .shadow(color: Color.black.opacity(tokens.isLight ? 0.14 : 0.55), radius: 22, y: 12)
                 .padding(32)
         }
         .fixedSize()
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, tokens.isLight ? .light : .dark)
     }
 
     private static func buildShowcaseViewModel() -> DashboardViewModel {

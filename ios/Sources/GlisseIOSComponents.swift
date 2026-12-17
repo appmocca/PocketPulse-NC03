@@ -1,20 +1,128 @@
 import SwiftUI
 import UIKit
 
+@MainActor
+public final class GlisseThemeStore: ObservableObject {
+    public static let shared = GlisseThemeStore()
+    nonisolated(unsafe) fileprivate static var activeThemeStorage: AppTheme = .liquidGlass
+
+    @Published public var theme: AppTheme {
+        didSet {
+            Self.activeThemeStorage = theme
+        }
+    }
+
+    private init() {
+        if let raw = UserDefaults.standard.string(forKey: "appTheme_v18"),
+           let saved = AppTheme(rawValue: raw) {
+            self.theme = saved
+            Self.activeThemeStorage = saved
+        } else {
+            self.theme = .liquidGlass
+            Self.activeThemeStorage = .liquidGlass
+        }
+    }
+}
+
+public struct GlisseThemeTokens {
+    public let fill: Color
+    public let fillDeep: Color
+    public let onGreen: Color
+    public let destructive: Color
+    public let cyan: Color
+    public let indigo: Color
+    public let mint: Color
+    public let rimColors: [Color]
+    public let subtleBorder: Color
+    public let subtleSurface: Color
+    public let activeLensFill: Color
+    public let glassPillFill: Color
+    public let isLight: Bool
+
+    public static func forTheme(_ theme: AppTheme) -> GlisseThemeTokens {
+        switch theme {
+        case .liquidGlass:
+            return GlisseThemeTokens(
+                fill: Color(red: 0.0, green: 0.569, blue: 1.0),
+                fillDeep: Color(red: 0.0, green: 0.45, blue: 0.92),
+                onGreen: Color(red: 0.188, green: 0.820, blue: 0.345),
+                destructive: Color(red: 1.0, green: 0.259, blue: 0.271),
+                cyan: Color(red: 0.16, green: 0.78, blue: 1.0),
+                indigo: Color(red: 0.42, green: 0.46, blue: 1.0),
+                mint: Color.mint,
+                rimColors: [
+                    Color.white.opacity(0.32),
+                    Color.white.opacity(0.08),
+                    Color.white.opacity(0.16)
+                ],
+                subtleBorder: Color.white.opacity(0.14),
+                subtleSurface: Color.primary.opacity(0.06),
+                activeLensFill: Color.white.opacity(0.18),
+                glassPillFill: Color.white.opacity(0.09),
+                isLight: false
+            )
+        case .titaniumAmber:
+            return GlisseThemeTokens(
+                fill: Color(red: 0.94, green: 0.43, blue: 0.12),
+                fillDeep: Color(red: 0.76, green: 0.29, blue: 0.06),
+                onGreen: Color(red: 0.204, green: 0.827, blue: 0.600),
+                destructive: Color(red: 1.0, green: 0.271, blue: 0.227),
+                cyan: Color(red: 1.0, green: 0.64, blue: 0.14),
+                indigo: Color(red: 0.91, green: 0.73, blue: 0.42),
+                mint: Color(red: 0.96, green: 0.62, blue: 0.04),
+                rimColors: [
+                    Color(red: 1.0, green: 0.88, blue: 0.62).opacity(0.32),
+                    Color.white.opacity(0.06),
+                    Color(red: 1.0, green: 0.68, blue: 0.30).opacity(0.16)
+                ],
+                subtleBorder: Color(red: 1.0, green: 0.84, blue: 0.56).opacity(0.16),
+                subtleSurface: Color(red: 0.20, green: 0.17, blue: 0.14).opacity(0.45),
+                activeLensFill: Color(red: 1.0, green: 0.68, blue: 0.24).opacity(0.22),
+                glassPillFill: Color(red: 1.0, green: 0.90, blue: 0.75).opacity(0.09),
+                isLight: false
+            )
+        case .daylightPorcelain:
+            return GlisseThemeTokens(
+                fill: Color(red: 0.0, green: 0.40, blue: 1.0),
+                fillDeep: Color(red: 0.0, green: 0.30, blue: 0.86),
+                onGreen: Color(red: 0.086, green: 0.639, blue: 0.290),
+                destructive: Color(red: 0.863, green: 0.149, blue: 0.149),
+                cyan: Color(red: 0.01, green: 0.52, blue: 0.78),
+                indigo: Color(red: 0.31, green: 0.27, blue: 0.90),
+                mint: Color(red: 0.05, green: 0.58, blue: 0.53),
+                rimColors: [
+                    Color.white.opacity(0.92),
+                    Color(red: 0.45, green: 0.56, blue: 0.72).opacity(0.22),
+                    Color.white.opacity(0.65)
+                ],
+                subtleBorder: Color(red: 0.38, green: 0.49, blue: 0.64).opacity(0.20),
+                subtleSurface: Color(red: 0.08, green: 0.16, blue: 0.28).opacity(0.05),
+                activeLensFill: Color.white.opacity(0.92),
+                glassPillFill: Color(red: 0.08, green: 0.16, blue: 0.28).opacity(0.07),
+                isLight: true
+            )
+        }
+    }
+}
+
 public enum GlissePalette {
-    public static let fill = Color(red: 0.0, green: 0.569, blue: 1.0)         // #0091FF
-    public static let onGreen = Color(red: 0.188, green: 0.820, blue: 0.345)   // #30D158
-    public static let destructive = Color(red: 1.0, green: 0.259, blue: 0.271) // #FF4245
-    public static let cyan = Color(red: 0.16, green: 0.78, blue: 1.0)
-    public static let indigo = Color(red: 0.42, green: 0.46, blue: 1.0)
+    public static var currentTheme: AppTheme { GlisseThemeStore.activeThemeStorage }
+    public static var tokens: GlisseThemeTokens { GlisseThemeTokens.forTheme(currentTheme) }
+
+    public static var fill: Color { tokens.fill }
+    public static var fillDeep: Color { tokens.fillDeep }
+    public static var onGreen: Color { tokens.onGreen }
+    public static var destructive: Color { tokens.destructive }
+    public static var cyan: Color { tokens.cyan }
+    public static var indigo: Color { tokens.indigo }
+    public static var mint: Color { tokens.mint }
+    public static var subtleBorder: Color { tokens.subtleBorder }
+    public static var subtleSurface: Color { tokens.subtleSurface }
+    public static var isLight: Bool { tokens.isLight }
 
     public static var rimGradient: LinearGradient {
         LinearGradient(
-            colors: [
-                Color.white.opacity(0.32),
-                Color.white.opacity(0.08),
-                Color.white.opacity(0.16)
-            ],
+            colors: tokens.rimColors,
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -33,16 +141,37 @@ public enum Haptics {
 }
 
 public struct GlisseIOSBackdrop: View {
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
     public init() {}
 
     public var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let bgColors: [Color] = {
+            switch themeStore.theme {
+            case .liquidGlass:
+                return [
                     Color(red: 0.039, green: 0.059, blue: 0.114),
                     Color(red: 0.055, green: 0.088, blue: 0.155),
                     Color(red: 0.031, green: 0.047, blue: 0.094)
-                ],
+                ]
+            case .titaniumAmber:
+                return [
+                    Color(red: 0.095, green: 0.085, blue: 0.076),
+                    Color(red: 0.115, green: 0.100, blue: 0.088),
+                    Color(red: 0.062, green: 0.055, blue: 0.049)
+                ]
+            case .daylightPorcelain:
+                return [
+                    Color(red: 0.945, green: 0.965, blue: 0.988),
+                    Color(red: 0.918, green: 0.945, blue: 0.978),
+                    Color(red: 0.892, green: 0.926, blue: 0.968)
+                ]
+            }
+        }()
+        ZStack {
+            LinearGradient(
+                colors: bgColors,
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -51,19 +180,19 @@ public struct GlisseIOSBackdrop: View {
                 let maxDim = max(geo.size.width, geo.size.height, 420)
                 ZStack {
                     RadialGradient(
-                        colors: [GlissePalette.cyan.opacity(0.18), Color.clear],
+                        colors: [tokens.cyan.opacity(tokens.isLight ? 0.13 : 0.18), Color.clear],
                         center: UnitPoint(x: 0.15, y: 0.10),
                         startRadius: 0,
                         endRadius: maxDim * 0.55
                     )
                     RadialGradient(
-                        colors: [GlissePalette.indigo.opacity(0.16), Color.clear],
+                        colors: [tokens.indigo.opacity(tokens.isLight ? 0.09 : 0.16), Color.clear],
                         center: UnitPoint(x: 0.88, y: 0.88),
                         startRadius: 0,
                         endRadius: maxDim * 0.58
                     )
                     RadialGradient(
-                        colors: [Color.mint.opacity(0.07), Color.clear],
+                        colors: [tokens.mint.opacity(0.07), Color.clear],
                         center: UnitPoint(x: 0.80, y: 0.44),
                         startRadius: 0,
                         endRadius: maxDim * 0.42
@@ -97,26 +226,65 @@ public struct GlisseIOSContainer<Content: View>: View {
     }
 }
 
-public extension View {
-    @ViewBuilder
-    func glisseIOSCard(cornerRadius: CGFloat = 18, padding: CGFloat = 14, tint: Color? = nil) -> some View {
+private struct GlisseIOSCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let padding: CGFloat
+    let tint: Color?
+
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
+    func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(iOS 26.0, *), !IOSRenderMode.isSnapshotExport {
-            let glass: Glass = tint != nil ? .regular.tint(tint!.opacity(0.22)) : .regular
-            self
-                .padding(padding)
-                .glassEffect(glass, in: shape)
-                .overlay(
-                    shape.strokeBorder(GlissePalette.rimGradient, lineWidth: 0.55)
-                        .allowsHitTesting(false)
-                )
-        } else {
-            self
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let rim = LinearGradient(colors: tokens.rimColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+
+        if themeStore.theme == .daylightPorcelain {
+            content
                 .padding(padding)
                 .background(
                     ZStack {
                         if IOSRenderMode.isSnapshotExport {
-                            shape.fill(Color.white.opacity(0.07))
+                            shape.fill(Color.white.opacity(0.84))
+                        } else {
+                            shape.fill(.regularMaterial)
+                            shape.fill(Color.white.opacity(0.56))
+                        }
+                        if let tint {
+                            shape.fill(tint.opacity(0.08))
+                        }
+                        shape.fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.70), Color.clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                    }
+                )
+                .overlay(
+                    shape.strokeBorder(rim, lineWidth: 0.85)
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: Color(red: 0.06, green: 0.14, blue: 0.28).opacity(0.07), radius: 8, y: 3)
+        } else if #available(iOS 26.0, *), !IOSRenderMode.isSnapshotExport, themeStore.theme == .liquidGlass {
+            let glass: Glass = tint != nil ? .regular.tint(tint!.opacity(0.22)) : .regular
+            content
+                .padding(padding)
+                .glassEffect(glass, in: shape)
+                .overlay(
+                    shape.strokeBorder(rim, lineWidth: 0.55)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            let cardBase = themeStore.theme == .titaniumAmber
+                ? Color(red: 0.16, green: 0.14, blue: 0.12).opacity(IOSRenderMode.isSnapshotExport ? 0.82 : 0.62)
+                : Color.white.opacity(0.07)
+            content
+                .padding(padding)
+                .background(
+                    ZStack {
+                        if IOSRenderMode.isSnapshotExport || themeStore.theme == .titaniumAmber {
+                            shape.fill(cardBase)
                         } else {
                             shape.fill(.ultraThinMaterial)
                         }
@@ -125,7 +293,12 @@ public extension View {
                         }
                         shape.fill(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.08), Color.clear],
+                                colors: [
+                                    themeStore.theme == .titaniumAmber
+                                        ? Color(red: 1.0, green: 0.90, blue: 0.72).opacity(0.07)
+                                        : Color.white.opacity(0.08),
+                                    Color.clear
+                                ],
                                 startPoint: .top,
                                 endPoint: .center
                             )
@@ -133,30 +306,59 @@ public extension View {
                     }
                 )
                 .overlay(
-                    shape.strokeBorder(GlissePalette.rimGradient, lineWidth: 0.7)
+                    shape.strokeBorder(rim, lineWidth: 0.7)
                         .allowsHitTesting(false)
                 )
         }
     }
+}
 
-    @ViewBuilder
-    func glisseInteractiveSurface<S: InsettableShape>(in shape: S, tint: Color? = nil) -> some View {
-        if #available(iOS 26.0, *), !IOSRenderMode.isSnapshotExport {
+private struct GlisseIOSInteractiveSurfaceModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
+    func body(content: Content) -> some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let rim = LinearGradient(colors: tokens.rimColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+
+        if themeStore.theme == .daylightPorcelain {
+            content
+                .background(shape.fill(tint?.opacity(0.13) ?? Color.white.opacity(0.76)))
+                .overlay(
+                    shape.strokeBorder(rim, lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                )
+        } else if #available(iOS 26.0, *), !IOSRenderMode.isSnapshotExport, themeStore.theme == .liquidGlass {
             let glass: Glass = tint != nil ? .regular.tint(tint!.opacity(0.26)).interactive() : .regular.interactive()
-            self
+            content
                 .glassEffect(glass, in: shape)
                 .overlay(
-                    shape.strokeBorder(GlissePalette.rimGradient, lineWidth: 0.55)
+                    shape.strokeBorder(rim, lineWidth: 0.55)
                         .allowsHitTesting(false)
                 )
         } else {
-            self
-                .background(shape.fill(tint?.opacity(0.18) ?? Color.white.opacity(0.08)))
+            let neutralFill = themeStore.theme == .titaniumAmber
+                ? Color(red: 1.0, green: 0.88, blue: 0.72).opacity(0.08)
+                : Color.white.opacity(0.08)
+            content
+                .background(shape.fill(tint?.opacity(0.18) ?? neutralFill))
                 .overlay(
-                    shape.strokeBorder(GlissePalette.rimGradient, lineWidth: 0.65)
+                    shape.strokeBorder(rim, lineWidth: 0.65)
                         .allowsHitTesting(false)
                 )
         }
+    }
+}
+
+public extension View {
+    func glisseIOSCard(cornerRadius: CGFloat = 18, padding: CGFloat = 14, tint: Color? = nil) -> some View {
+        modifier(GlisseIOSCardModifier(cornerRadius: cornerRadius, padding: padding, tint: tint))
+    }
+
+    func glisseInteractiveSurface<S: InsettableShape>(in shape: S, tint: Color? = nil) -> some View {
+        modifier(GlisseIOSInteractiveSurfaceModifier(shape: shape, tint: tint))
     }
 }
 
@@ -166,6 +368,7 @@ public struct GlisseIOSSegmentedControl<Item: Hashable & Identifiable>: View {
     public let titleProvider: (Item) -> String
 
     @Namespace private var lensNamespace
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
 
     public init(items: [Item], selection: Binding<Item>, titleProvider: @escaping (Item) -> String) {
         self.items = items
@@ -174,6 +377,8 @@ public struct GlisseIOSSegmentedControl<Item: Hashable & Identifiable>: View {
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let rim = LinearGradient(colors: tokens.rimColors, startPoint: .topLeading, endPoint: .bottomTrailing)
         HStack(spacing: 4) {
             ForEach(items) { item in
                 let isSelected = item == selection
@@ -185,7 +390,7 @@ public struct GlisseIOSSegmentedControl<Item: Hashable & Identifiable>: View {
                 } label: {
                     Text(titleProvider(item))
                         .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.76)
                         .frame(maxWidth: .infinity)
@@ -195,9 +400,9 @@ public struct GlisseIOSSegmentedControl<Item: Hashable & Identifiable>: View {
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.18))
+                                    .fill(tokens.activeLensFill)
                                     .overlay(
-                                        Capsule().strokeBorder(GlissePalette.rimGradient, lineWidth: 0.65)
+                                        Capsule().strokeBorder(rim, lineWidth: 0.65)
                                     )
                                     .matchedGeometryEffect(id: "glisseIOSSegLens", in: lensNamespace)
                             }
@@ -216,6 +421,7 @@ public struct GlisseIOSOptionStrip<Value: Hashable>: View {
     @Binding public var selection: Value
 
     @Namespace private var optionNamespace
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
 
     public init(options: [(value: Value, label: String)], selection: Binding<Value>) {
         self.options = options
@@ -223,6 +429,7 @@ public struct GlisseIOSOptionStrip<Value: Hashable>: View {
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
         HStack(spacing: 3) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, opt in
                 let isSelected = opt.value == selection
@@ -234,7 +441,7 @@ public struct GlisseIOSOptionStrip<Value: Hashable>: View {
                 } label: {
                     Text(opt.label)
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                        .foregroundStyle(isSelected ? (tokens.isLight ? tokens.fill : Color.primary) : Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .fixedSize(horizontal: true, vertical: false)
@@ -244,9 +451,9 @@ public struct GlisseIOSOptionStrip<Value: Hashable>: View {
                         .background {
                             if isSelected {
                                 Capsule()
-                                    .fill(GlissePalette.fill.opacity(0.32))
+                                    .fill(tokens.fill.opacity(tokens.isLight ? 0.14 : 0.32))
                                     .overlay(
-                                        Capsule().strokeBorder(GlissePalette.cyan.opacity(0.6), lineWidth: 0.7)
+                                        Capsule().strokeBorder(tokens.cyan.opacity(0.6), lineWidth: 0.7)
                                     )
                                     .matchedGeometryEffect(id: "glisseIOSOptThumb", in: optionNamespace)
                             }
@@ -264,6 +471,7 @@ public struct GlisseIOSToggleRow: View {
     public let title: String
     public var subtitle: String? = nil
     @Binding public var isOn: Bool
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
 
     public init(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
         self.title = title
@@ -272,6 +480,7 @@ public struct GlisseIOSToggleRow: View {
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
@@ -286,7 +495,7 @@ public struct GlisseIOSToggleRow: View {
             Spacer()
             Toggle("", isOn: $isOn)
                 .labelsHidden()
-                .tint(GlissePalette.onGreen)
+                .tint(tokens.onGreen)
         }
     }
 }
@@ -305,6 +514,8 @@ public struct GlisseIOSPillButton: View {
     public var disabled: Bool = false
     public let action: () -> Void
 
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
     public init(
         _ title: String,
         icon: String? = nil,
@@ -322,6 +533,7 @@ public struct GlisseIOSPillButton: View {
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
         Button {
             Haptics.tap()
             action()
@@ -342,11 +554,11 @@ public struct GlisseIOSPillButton: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .foregroundStyle(foregroundColor)
-            .background(backgroundView)
+            .foregroundStyle(foregroundColor(tokens))
+            .background(backgroundView(tokens))
             .clipShape(Capsule())
             .overlay(
-                Capsule().strokeBorder(borderColor, lineWidth: 0.75)
+                Capsule().strokeBorder(borderColor(tokens), lineWidth: 0.75)
             )
         }
         .buttonStyle(.plain)
@@ -354,64 +566,69 @@ public struct GlisseIOSPillButton: View {
         .opacity(disabled ? 0.5 : 1.0)
     }
 
-    private var foregroundColor: Color {
+    private func foregroundColor(_ tokens: GlisseThemeTokens) -> Color {
         switch variant {
         case .filled:      return .white
-        case .destructive: return GlissePalette.destructive
-        case .glass:       return .white
+        case .destructive: return tokens.destructive
+        case .glass:       return .primary
         }
     }
 
     @ViewBuilder
-    private var backgroundView: some View {
+    private func backgroundView(_ tokens: GlisseThemeTokens) -> some View {
         switch variant {
         case .filled:
             Capsule().fill(
                 LinearGradient(
-                    colors: [GlissePalette.fill, Color(red: 0.0, green: 0.45, blue: 0.92)],
+                    colors: [tokens.fill, tokens.fillDeep],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
         case .destructive:
-            Capsule().fill(GlissePalette.destructive.opacity(0.18))
+            Capsule().fill(tokens.destructive.opacity(tokens.isLight ? 0.12 : 0.18))
         case .glass:
-            Capsule().fill(Color.white.opacity(0.09))
+            Capsule().fill(tokens.glassPillFill)
         }
     }
 
-    private var borderColor: Color {
+    private func borderColor(_ tokens: GlisseThemeTokens) -> Color {
         switch variant {
         case .filled:      return Color.white.opacity(0.28)
-        case .destructive: return GlissePalette.destructive.opacity(0.45)
-        case .glass:       return Color.white.opacity(0.20)
+        case .destructive: return tokens.destructive.opacity(0.45)
+        case .glass:       return tokens.subtleBorder
         }
     }
 }
 
 public struct GlisseIOSProgressBar: View {
     public let value: Double
-    public var startColor: Color = GlissePalette.cyan
-    public var endColor: Color = GlissePalette.fill
+    public var startColor: Color? = nil
+    public var endColor: Color? = nil
 
-    public init(value: Double, startColor: Color = GlissePalette.cyan, endColor: Color = GlissePalette.fill) {
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
+    public init(value: Double, startColor: Color? = nil, endColor: Color? = nil) {
         self.value = min(1.0, max(0.0, value))
         self.startColor = startColor
         self.endColor = endColor
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let sColor = startColor ?? tokens.cyan
+        let eColor = endColor ?? tokens.fill
         GeometryReader { geo in
             let w = max(1, geo.size.width)
             let fillW = value > 0 ? max(8, w * CGFloat(value)) : 0
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.12))
+                    .fill(Color.primary.opacity(0.12))
                 if fillW > 0 {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [startColor, endColor],
+                                colors: [sColor, eColor],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -427,10 +644,12 @@ public struct GlisseIOSProgressBar: View {
 public struct GlisseIOSChoiceChip: View {
     public let label: String
     public let isSelected: Bool
-    public var tint: Color = GlissePalette.cyan
+    public var tint: Color? = nil
     public let action: () -> Void
 
-    public init(label: String, isSelected: Bool, tint: Color = GlissePalette.cyan, action: @escaping () -> Void) {
+    @ObservedObject private var themeStore = GlisseThemeStore.shared
+
+    public init(label: String, isSelected: Bool, tint: Color? = nil, action: @escaping () -> Void) {
         self.label = label
         self.isSelected = isSelected
         self.tint = tint
@@ -438,6 +657,8 @@ public struct GlisseIOSChoiceChip: View {
     }
 
     public var body: some View {
+        let tokens = GlisseThemeTokens.forTheme(themeStore.theme)
+        let activeTint = tint ?? tokens.cyan
         Button {
             Haptics.tap()
             action()
@@ -448,14 +669,14 @@ public struct GlisseIOSChoiceChip: View {
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8.5)
-                .foregroundStyle(isSelected ? tint : Color.white)
+                .foregroundStyle(isSelected ? activeTint : Color.primary)
                 .glisseInteractiveSurface(
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous),
-                    tint: isSelected ? tint : nil
+                    tint: isSelected ? activeTint : nil
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(isSelected ? tint.opacity(0.88) : Color.clear, lineWidth: 1.1)
+                        .strokeBorder(isSelected ? activeTint.opacity(0.88) : Color.clear, lineWidth: 1.1)
                         .allowsHitTesting(false)
                 )
         }

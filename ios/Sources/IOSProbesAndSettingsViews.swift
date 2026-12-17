@@ -207,6 +207,18 @@ public struct IOSSettingsView: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
+                            Text(vm.t("外观主题 / Theme", "Theme / 主题"))
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            GlisseIOSOptionStrip(
+                                options: AppTheme.allCases.map { ($0, $0.displayTitle) },
+                                selection: $vm.appTheme
+                            )
+                        }
+
+                        Divider().opacity(0.28)
+
+                        HStack {
                             Text(vm.t("界面语言 / Language", "Language / 语言"))
                                 .font(.system(size: 13, weight: .medium))
                             Spacer()
