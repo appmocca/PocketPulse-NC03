@@ -3,8 +3,7 @@
 .DS_Store
 *.xcuserstate
 xcuserdata/
-ios/build/
-ios/DerivedData/
+dist/
 .nc03_auth_token
 *.dmg
 *.ipa

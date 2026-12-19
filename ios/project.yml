@@ -22,8 +22,6 @@ targets:
         LSRequiresIPhoneOS: true
         UIRequiresFullScreen: false
         UILaunchScreen: {}
-        UIUserInterfaceStyle: Dark
-        UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -42,8 +40,8 @@ targets:
       base:
         PRODUCT_NAME: PocketPulse
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketpulse.nc03.ios
-        MARKETING_VERSION: "1.7.0"
-        CURRENT_PROJECT_VERSION: "170"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "200"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -52,10 +50,11 @@ targets:
         INFOPLIST_FILE: Info.plist
         SUPPORTS_MACCATALYST: NO
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        DEVELOPMENT_TEAM: 42Y39SC284
 schemes:
   PocketPulseIOS:
     build:
       targets:
         PocketPulseIOS: all
     run:
-      config: Debug
+      config: Release

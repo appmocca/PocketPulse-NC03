@@ -86,11 +86,9 @@ public indirect enum MGDBValue: Decodable, Sendable {
 }
 
 public actor NC03Client {
-    private let baseURL: URL
     private let gatewayHost: String
+    private let subnetPrefix: String
     private let loginKey = "0123456789"
-    private let pollSession: URLSession
-    private let controlSession: URLSession
 
     /// Explicit manual cookie jar so `-webs-session-` is NEVER lost by Foundation HTTPCookie quirks
     private var cookiesByName: [String: String] = [:]
@@ -161,13 +159,11 @@ public actor NC03Client {
     ]
 
     private let controlConfigKeys: [String] = [
-        "device_usb_tethering_status", "device_usb_speed_type",
+        "device_usb_tethering_status",
         "rt_ip_passthrough_lan_type",
         "device_as_switch", "device_as_timer",
-        "device_turnoff_lcd_time", "lcd_eco_display_time_state",
-        "device_ac_autostart", "device_pseudo_enable",
+        "device_ac_autostart",
         "wifi_txpower_value_0", "wifi_total_switch",
-        "wifi_ap_isolate_0", "rt_wifi_pri_switch",
         "dialup_dataswitch", "dialup_roamswitch",
         "mnet_acqorder_list", "mnet_band_lock_list", "mnet_band_lock_type",
         "wifi_5g_sub_freq", "wifi_security_0", "wifi_country", "wifi_dfs_state",
@@ -182,32 +178,20 @@ public actor NC03Client {
         "device_modem_inter_version", "device_ap_version",
         "device_imei", "device_sn", "ftm_device_mac", "ftm_wan_mac_0",
         "mnet_sim_msisdn", "device_battery_capacity", "mnet_sim_imsi", "mnet_sim_spn",
-        "esim_eid", "esim_profile_default",
-        "esim_profile_1", "esim_profile_2", "esim_profile_3", "esim_profile_4",
-        "esim_profile_5", "esim_profile_6", "esim_profile_7", "esim_profile_8"
+        "esim_eid"
     ]
+
+    private static func computeSubnetPrefix(from host: String) -> String {
+        let parts = host.split(separator: ".")
+        if parts.count == 4 {
+            return "\(parts[0]).\(parts[1]).\(parts[2])."
+        }
+        return "192.168.0."
+    }
 
     public init(gatewayHost: String = "192.168.0.1") {
         self.gatewayHost = gatewayHost
-        self.baseURL = URL(string: "http://\(gatewayHost)")!
-
-        // CRITICAL FIX: Bypass macOS System HTTP/SOCKS VPN Proxies (Clash/Surge/DMIT) for 192.168.0.1!
-        let pollCfg = URLSessionConfiguration.ephemeral
-        pollCfg.connectionProxyDictionary = [:]
-        pollCfg.timeoutIntervalForRequest = 4.0
-        pollCfg.timeoutIntervalForResource = 6.0
-        pollCfg.httpCookieAcceptPolicy = .always
-        pollCfg.httpShouldSetCookies = true
-        self.pollSession = URLSession(configuration: pollCfg)
-
-        // Control writes on NC03's single-threaded GoAhead httpd often take 4-12s to commit/reload
-        let ctrlCfg = URLSessionConfiguration.ephemeral
-        ctrlCfg.connectionProxyDictionary = [:]
-        ctrlCfg.timeoutIntervalForRequest = 15.0
-        ctrlCfg.timeoutIntervalForResource = 20.0
-        ctrlCfg.httpCookieAcceptPolicy = .always
-        ctrlCfg.httpShouldSetCookies = true
-        self.controlSession = URLSession(configuration: ctrlCfg)
+        self.subnetPrefix = Self.computeSubnetPrefix(from: gatewayHost)
     }
 
     public nonisolated func hmacMD5Hex(_ message: String) -> String {
@@ -250,6 +234,7 @@ public actor NC03Client {
         timeoutSec: Double
     ) async throws -> (statusCode: Int, headers: [(String, String)], body: Data) {
         let host = self.gatewayHost
+        let prefix = self.subnetPrefix
         let cleanPath = path.hasPrefix("/") ? path : "/\(path)"
 
         return try await withCheckedThrowingContinuation { continuation in
@@ -261,7 +246,10 @@ public actor NC03Client {
                 }
                 defer { Darwin.close(fd) }
 
-                if let ifName = SystemTelemetry.findSubnetInterfaceName(prefix: "192.168.0.") {
+                var one: Int32 = 1
+                _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+
+                if let ifName = SystemTelemetry.findSubnetInterfaceName(prefix: prefix) {
                     var ifIndex = if_nametoindex(ifName)
                     if ifIndex > 0 {
                         _ = setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &ifIndex, socklen_t(MemoryLayout<UInt32>.size))
@@ -296,7 +284,7 @@ public actor NC03Client {
                     var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
                     let pr = Darwin.poll(&pfd, 1, remMs)
                     if pr == 0 {
-                        continuation.resume(throwing: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: L10n.t("连接 192.168.0.1 超时", "Timed out connecting to 192.168.0.1")]))
+                        continuation.resume(throwing: NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: L10n.t("连接 \(host) 超时", "Timed out connecting to \(host)")]))
                         return
                     }
                     if pr < 0 {
@@ -360,6 +348,8 @@ public actor NC03Client {
                 var isChunked = false
                 var buffer = [UInt8](repeating: 0, count: 8192)
                 let sep = Data("\r\n\r\n".utf8)
+                let chunkEndMarker = Data("\r\n0\r\n\r\n".utf8)
+                let chunkZeroStart = Data("0\r\n\r\n".utf8)
 
                 readLoop: while true {
                     let remSec = deadline - ProcessInfo.processInfo.systemUptime
@@ -403,8 +393,11 @@ public actor NC03Client {
                             if let exp = expectedContentLength, (rawResponse.count - hEnd) >= exp {
                                 break readLoop
                             }
-                            if isChunked, rawResponse.subdata(in: hEnd..<rawResponse.count).range(of: Data("0\r\n\r\n".utf8)) != nil {
-                                break readLoop
+                            if isChunked {
+                                let bodySlice = rawResponse[hEnd..<rawResponse.count]
+                                if bodySlice.range(of: chunkEndMarker) != nil || bodySlice.starts(with: chunkZeroStart) {
+                                    break readLoop
+                                }
                             }
                         }
                     } else if r == 0 {
@@ -472,12 +465,13 @@ public actor NC03Client {
     }
 
     private func postJSON(path: String, bodyObj: Any, isWrite: Bool = false) async throws -> ([String: MGDBValue], Int, String) {
+        let host = self.gatewayHost
         var headers: [(String, String)] = [
             ("Content-Type", "application/json; charset=UTF-8"),
             ("X-Requested-With", "XMLHttpRequest"),
-            ("Referer", "http://192.168.0.1/html/settings.html"),
-            ("Origin", "http://192.168.0.1"),
-            ("User-Agent", "PocketPulse/1.4 (macOS)")
+            ("Referer", "http://\(host)/html/settings.html"),
+            ("Origin", "http://\(host)"),
+            ("User-Agent", "PocketPulse/2.0 (macOS)")
         ]
         if let cookie = cookieHeaderValue {
             headers.append(("Cookie", cookie))
@@ -638,25 +632,9 @@ public actor NC03Client {
                 snap.connectedClients = hostsResult.clients
                 snap.routerHostsCount = hostsResult.count
             }
-            if let state = try? await fetchDeviceState() {
-                snap.cpuUsagePercent = state.cpuUsage
-                snap.totalRamBytes = state.totalRam
-                snap.usedRamBytes = state.usedRam
-                snap.processCount = state.procs
-            }
         }
 
         return (snap, auth.localIP, httpLatencyMs)
-    }
-
-    private func fetchDeviceState() async throws -> (cpuUsage: Int?, totalRam: UInt64?, usedRam: UInt64?, procs: Int?) {
-        let (res, _, _) = try await postJSON(path: "action/get_device_state", bodyObj: [String: String]())
-        return (
-            cpuUsage: res["cpuusage"]?.intValue,
-            totalRam: res["totalram"]?.uint64Value,
-            usedRam: res["usageram"]?.uint64Value,
-            procs: res["procs"]?.intValue
-        )
     }
 
     private func applyMGDB(_ data: [String: MGDBValue], into snap: inout NC03Snapshot) {
@@ -919,11 +897,7 @@ public actor NC03Client {
         } else if let asTimer = data["device_as_timer"]?.stringValue, !asTimer.isEmpty {
             snap.autoSleepTimer = asTimer
         }
-        if let lcdSec = data["device_turnoff_lcd_time"]?.stringValue, !lcdSec.isEmpty {
-            snap.lcdTurnOffSeconds = lcdSec
-        }
         snap.acAutoStartEnabled = (data["device_ac_autostart"]?.stringValue?.lowercased() == "enable")
-        snap.fastBootEnabled = (data["device_pseudo_enable"]?.stringValue?.lowercased() == "enable")
 
         if let txp = data["wifi_txpower_value_0"]?.stringValue, !txp.isEmpty {
             snap.wifiTxPowerLevel = txp
@@ -933,16 +907,7 @@ public actor NC03Client {
         } else {
             snap.wifiTotalSwitchEnabled = (snap.wifiWorkStatus != "close")
         }
-        if let iso = data["wifi_ap_isolate_0"]?.stringValue, !iso.isEmpty {
-            snap.wifiApIsolate = iso
-        }
-        if let pri = data["rt_wifi_pri_switch"]?.stringValue, !pri.isEmpty {
-            snap.wifiPrivacySwitch = pri
-        }
         snap.usbTetheringEnabled = (data["device_usb_tethering_status"]?.stringValue?.lowercased() != "disable")
-        if let usbSpd = data["device_usb_speed_type"]?.stringValue, !usbSpd.isEmpty {
-            snap.usbSpeedType = usbSpd
-        }
         if let passthruType = data["rt_ip_passthrough_lan_type"]?.stringValue, !passthruType.isEmpty {
             snap.ipPassthroughLanType = passthruType
         }
@@ -982,19 +947,6 @@ public actor NC03Client {
         snap.simIMSI = data["mnet_sim_imsi"]?.stringValue ?? ""
         snap.simSPN = data["mnet_sim_spn"]?.stringValue ?? ""
         snap.esimEID = data["esim_eid"]?.stringValue ?? ""
-        snap.esimDefaultIndex = data["esim_profile_default"]?.stringValue ?? ""
-
-        var eProfiles: [ESIMProfileEntry] = []
-        for idx in 1...8 {
-            if let raw = data["esim_profile_\(idx)"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                let parts = raw.split(separator: ",", omittingEmptySubsequences: false).map { String($0).trimmingCharacters(in: .whitespaces) }
-                let iccid = parts.count > 1 ? parts[1] : (parts.first ?? raw)
-                let name = parts.count > 2 && !parts[2].isEmpty ? parts[2] : "eSIM Profile \(idx)"
-                let active = (snap.esimDefaultIndex == "\(idx)")
-                eProfiles.append(ESIMProfileEntry(id: idx, iccid: iccid, name: name, isActive: active, raw: raw))
-            }
-        }
-        snap.esimProfiles = eProfiles
     }
 
     private func parseBandListString(_ raw: String) -> (lte: [String], nr5g: [String]) {
@@ -1328,11 +1280,6 @@ public actor NC03Client {
         return (res["retcode"]?.intValue ?? -1) == 0
     }
 
-    public func setFastBoot(enabled: Bool) async throws -> Bool {
-        let res = try await postWriteJSON(path: "action/pseudo_shutdown_set", bodyObj: ["device_pseudo_enable": enabled ? "enable" : "disable"])
-        return (res["retcode"]?.intValue ?? -1) == 0
-    }
-
     public func rebootDevice() async throws -> Bool {
         let res = try await postWriteJSON(path: "action/reboot", bodyObj: [String: String]())
         return (res["retcode"]?.intValue ?? -1) == 0
@@ -1398,27 +1345,6 @@ public actor NC03Client {
         return (res["retcode"]?.intValue ?? -1) == 0
     }
 
-    public func setLCDTurnOffTime(seconds: String, isEco: Bool) async throws -> Bool {
-        if !isEco {
-            let res = try await postWriteJSON(path: "action/device_set_turnoff_lcd_time", bodyObj: ["device_turnoff_lcd_time": seconds])
-            return (res["retcode"]?.intValue ?? -1) == 0
-        }
-        let reqs: [[String: Any]] = [
-            [
-                "action": "/action/device_set_turnoff_lcd_time",
-                "priority": 1,
-                "data": ["device_turnoff_lcd_time": seconds]
-            ],
-            [
-                "action": "/action/lcd_set_eco_display_time_state",
-                "priority": 2,
-                "data": ["lcd_eco_display_time_state": "1"]
-            ]
-        ]
-        let res = try await postWriteJSON(path: "goform/schedule_process", bodyObj: ["reqs": reqs])
-        return (res["retcode"]?.intValue ?? -1) == 0
-    }
-
     public func setACAutoStart(enabled: Bool) async throws -> Bool {
         let res = try await postWriteJSON(path: "action/device_set_ac_autostart", bodyObj: ["device_ac_autostart": enabled ? "enable" : "disable"])
         return (res["retcode"]?.intValue ?? -1) == 0
@@ -1439,28 +1365,6 @@ public actor NC03Client {
             "wifi_txpower_value_2": values.2
         ]
         let res = try await postWriteJSON(path: "action/wifi_set_ap_txpower", bodyObj: payload)
-        return (res["retcode"]?.intValue ?? -1) == 0
-    }
-
-    public func setWifiPrivacySeparator(isolate: String, priSwitch: String) async throws -> Bool {
-        let reqs: [[String: Any]] = [
-            [
-                "action": "/action/wifi_set_basic_params",
-                "data": [
-                    "wifi_ap_isolate_0": isolate,
-                    "wifi_ap_isolate_1": isolate,
-                    "wifi_ap_isolate_2": isolate
-                ]
-            ],
-            [
-                "action": "/action/router_set_privacy_separator_params",
-                "data": [
-                    "rt_wifi_pri_switch": priSwitch,
-                    "rt_all_pri_switch": "disable"
-                ]
-            ]
-        ]
-        let res = try await postWriteJSON(path: "goform/schedule_process", bodyObj: ["reqs": reqs])
         return (res["retcode"]?.intValue ?? -1) == 0
     }
 
@@ -1495,11 +1399,6 @@ public actor NC03Client {
 
     public func setUSBTethering(enabled: Bool) async throws -> Bool {
         let res = try await postWriteJSON(path: "action/device_set_usb_tethering", bodyObj: ["device_usb_tethering_status": enabled ? "enable" : "disable"])
-        return (res["retcode"]?.intValue ?? -1) == 0
-    }
-
-    public func setUSBSpeedType(_ speed: String) async throws -> Bool {
-        let res = try await postWriteJSON(path: "action/device_set_usb_speed_type", bodyObj: ["device_usb_speed_type": speed])
         return (res["retcode"]?.intValue ?? -1) == 0
     }
 

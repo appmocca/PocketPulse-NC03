@@ -8,15 +8,15 @@ DIST_DIR="$PROJECT_DIR/dist"
 IOS_BUILD_ROOT="${POCKETPULSE_BUILD_DIR:-$HOME/Library/Caches/PocketPulse-NC03}/ios-build"
 BUILD_OUT="$IOS_BUILD_ROOT/ipa"
 PAYLOAD_DIR="$IOS_BUILD_ROOT/Payload"
-VERSION="1.7.0"
+VERSION="2.0.0"
 IPA_PATH="$DIST_DIR/PocketPulse-NC03-iOS-v${VERSION}.ipa"
 
 if command -v xcodegen >/dev/null 2>&1; then
-    echo "🛠  [1/4] Regenerating PocketPulseIOS.xcodeproj..."
+    echo "[1/4] Regenerating PocketPulseIOS.xcodeproj..."
     (cd "$IOS_DIR" && xcodegen generate >/dev/null)
 fi
 
-echo "🚀 [2/4] Building unsigned arm64 iOS Release binary..."
+echo "[2/4] Building unsigned arm64 iOS Release binary..."
 rm -rf "$BUILD_OUT" "$PAYLOAD_DIR"
 xcodebuild \
     -project "$IOS_DIR/PocketPulseIOS.xcodeproj" \
@@ -34,11 +34,11 @@ xcodebuild \
 
 APP_SRC="$BUILD_OUT/Release-iphoneos/PocketPulse.app"
 if [[ ! -d "$APP_SRC" ]]; then
-    echo "❌ Missing built app at $APP_SRC" >&2
+    echo "Error: Missing built app at $APP_SRC" >&2
     exit 1
 fi
 
-echo "📦 [3/4] Stripping dev signatures and packaging clean sideloadable IPA..."
+echo "[3/4] Stripping dev signatures and packaging clean sideloadable IPA..."
 mkdir -p "$PAYLOAD_DIR" "$DIST_DIR"
 cp -R "$APP_SRC" "$PAYLOAD_DIR/PocketPulse.app"
 rm -rf "$PAYLOAD_DIR/PocketPulse.app/_CodeSignature"
@@ -48,6 +48,6 @@ rm -f "$IPA_PATH"
 (cd "$IOS_BUILD_ROOT" && zip -qry "$IPA_PATH" Payload)
 
 rm -rf "$PAYLOAD_DIR"
-echo "✨ [4/4] Packaged IPA:"
+echo "[4/4] Packaged IPA:"
 ls -lh "$IPA_PATH"
 shasum -a 256 "$IPA_PATH"

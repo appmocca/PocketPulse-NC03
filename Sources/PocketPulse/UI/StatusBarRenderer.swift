@@ -13,7 +13,7 @@ public enum StatusBarRenderer {
     ) -> NSImage {
         let totalWidth: CGFloat = {
             if !isConnected {
-                return densityMode == .ultraCompact ? 48.0 : 74.0
+                return densityMode == .ultraCompact ? 38.0 : 52.0
             }
             switch densityMode {
             case .ultraCompact: return 48.0
@@ -33,70 +33,70 @@ public enum StatusBarRenderer {
                 let slashColor = NSColor.systemOrange.withAlphaComponent(0.95)
                 let labelColor = primaryColor.withAlphaComponent(0.84)
 
-                // Dimmed 4-bar signal glyph with diagonal slash
+                // Dimmed 4-bar signal glyph with diagonal orange slash
                 for i in 0..<4 {
                     let barH = CGFloat(3.0 + Double(i) * 1.8)
-                    let barRect = NSRect(x: CGFloat(2.0 + Double(i) * 3.3), y: 6.8, width: 2.3, height: barH)
+                    let barRect = NSRect(x: CGFloat(1.5 + Double(i) * 3.2), y: 6.6, width: 2.2, height: barH)
                     mutedBarColor.setFill()
                     NSBezierPath(roundedRect: barRect, xRadius: 0.7, yRadius: 0.7).fill()
                 }
                 let slash = NSBezierPath()
-                slash.move(to: NSPoint(x: 1.5, y: 6.0))
-                slash.line(to: NSPoint(x: 15.0, y: 16.5))
+                slash.move(to: NSPoint(x: 1.0, y: 5.8))
+                slash.line(to: NSPoint(x: 14.0, y: 16.2))
                 slash.lineWidth = 1.35
                 slash.lineCapStyle = .round
                 slashColor.setStroke()
                 slash.stroke()
 
-                let lostText = (densityMode == .ultraCompact) ? "LOST" : "LOST CONN"
-                let fontSize: CGFloat = (densityMode == .ultraCompact) ? 8.4 : 8.7
+                let offText = "OFF"
+                let fontSize: CGFloat = (densityMode == .ultraCompact) ? 8.2 : 9.0
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
                     .foregroundColor: labelColor
                 ]
-                let textSize = (lostText as NSString).size(withAttributes: attrs)
-                let textX = 17.0 + max(0, (totalWidth - 17.0 - textSize.width) * 0.5)
+                let textSize = (offText as NSString).size(withAttributes: attrs)
+                let textAreaStart: CGFloat = 15.5
+                let textX = textAreaStart + max(0, (totalWidth - textAreaStart - textSize.width) * 0.5)
                 let textY = (height - textSize.height) * 0.5
-                (lostText as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: attrs)
+                (offText as NSString).draw(at: NSPoint(x: textX, y: textY), withAttributes: attrs)
                 return true
             }
 
-            // Vivid Apple Electric Blue/Cyan for active signal bars so it's crystal clear (never washed-out grey)
+            // Electric blue/cyan for active signal bars and generation badge
             let activeBlue = NSColor(calibratedRed: 0.14, green: 0.70, blue: 1.0, alpha: 1.0)
             let inactiveBarColor = activeBlue.withAlphaComponent(0.22)
 
-            // Never show "NC03"! Compact generation badge ("5G" / "4G" / "--")
             let shortGen: String = {
-                if !isConnected { return "--" }
                 if networkBadge.contains("5G") { return "5G" }
                 if networkBadge.contains("4G") || networkBadge.contains("LTE") { return "4G" }
                 return String(networkBadge.prefix(3))
             }()
 
-            let effectiveBars = isConnected ? max(0, min(4, signalLevel)) : 0
+            let effectiveBars = max(0, min(4, signalLevel))
 
             if densityMode == .ultraCompact {
                 let badgeAttrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 7.2, weight: .heavy),
-                    .foregroundColor: isConnected ? activeBlue : secondaryColor
+                    .font: NSFont.systemFont(ofSize: 7.0, weight: .heavy),
+                    .foregroundColor: activeBlue
                 ]
                 (shortGen as NSString).draw(at: NSPoint(x: 0.5, y: 11.5), withAttributes: badgeAttrs)
 
                 for i in 0..<4 {
                     let barH = CGFloat(2.8 + Double(i) * 1.9)
-                    let barRect = NSRect(x: CGFloat(0.5 + Double(i) * 3.6), y: 2.0, width: 2.6, height: barH)
+                    let barRect = NSRect(x: CGFloat(0.5 + Double(i) * 3.0), y: 2.0, width: 2.2, height: barH)
                     (i < effectiveBars ? activeBlue : inactiveBarColor).setFill()
-                    NSBezierPath(roundedRect: barRect, xRadius: 0.8, yRadius: 0.8).fill()
+                    NSBezierPath(roundedRect: barRect, xRadius: 0.7, yRadius: 0.7).fill()
                 }
 
+                let cursorX: CGFloat = 14.0
                 let upStr = "↑" + ByteFormatter.ultraShortSpeed(uploadBps)
                 let downStr = "↓" + ByteFormatter.ultraShortSpeed(downloadBps)
-                (upStr as NSString).draw(at: NSPoint(x: 16.0, y: 11.2), withAttributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 8.0, weight: .semibold),
+                (upStr as NSString).draw(at: NSPoint(x: cursorX, y: 11.3), withAttributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold),
                     .foregroundColor: secondaryColor
                 ])
-                (downStr as NSString).draw(at: NSPoint(x: 16.0, y: 1.5), withAttributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 8.2, weight: .bold),
+                (downStr as NSString).draw(at: NSPoint(x: cursorX, y: 1.7), withAttributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 7.6, weight: .bold),
                     .foregroundColor: primaryColor
                 ])
                 return true
@@ -105,12 +105,12 @@ public enum StatusBarRenderer {
             // Compact (82pt) & Full Sparkline (108pt)
             let badgeAttrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 7.8, weight: .heavy),
-                .foregroundColor: isConnected ? activeBlue : secondaryColor
+                .foregroundColor: activeBlue
             ]
             (shortGen as NSString).draw(at: NSPoint(x: 1.5, y: 11.5), withAttributes: badgeAttrs)
 
             for i in 0..<4 {
-                let barH = CGFloat(3.2 + Double(i) * 2.1) // Ascending bottom-aligned 3.2, 5.3, 7.4, 9.5
+                let barH = CGFloat(3.2 + Double(i) * 2.1)
                 let barRect = NSRect(x: CGFloat(1.0 + Double(i) * 4.4), y: 2.0, width: 3.2, height: barH)
                 (i < effectiveBars ? activeBlue : inactiveBarColor).setFill()
                 NSBezierPath(roundedRect: barRect, xRadius: 1.0, yRadius: 1.0).fill()

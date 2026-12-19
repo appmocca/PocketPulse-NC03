@@ -2,19 +2,15 @@ import SwiftUI
 import UIKit
 
 public enum IOSControlCenterTab: String, CaseIterable, Identifiable {
-    case radio  = "5G 锁频/制式"
-    case power  = "电源/屏幕"
-    case link   = "Wi-Fi/USB/桥接"
-    case system = "硬件/重拨/系统"
+    case cellular
+    case linkPower
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .radio:  return L10n.t("5G 锁频", "5G Band")
-        case .power:  return L10n.t("电源屏幕", "Power")
-        case .link:   return L10n.t("无线桥接", "Wi-Fi/USB")
-        case .system: return L10n.t("硬件重拨", "System")
+        case .cellular:  return L10n.t("蜂窝与锁频", "Cellular & Bands")
+        case .linkPower: return L10n.t("连接与电源", "Link & Power")
         }
     }
 }
@@ -26,19 +22,24 @@ public struct IOSControlCenterView: View {
     public var bandGridColumns: Int = 5
     public var bottomInset: CGFloat = 24
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedNRBands: Set<String> = []
     @State private var selectedLTEBands: Set<String> = []
     @State private var passthroughEnabled: Bool = false
     @State private var passthroughLanType: String = "USB/Cradle"
+    @State private var showFirmwareDetails: Bool = false
+
     @State private var confirmPassthrough: Bool = false
     @State private var confirmReboot: Bool = false
     @State private var confirmShutdown: Bool = false
     @State private var confirmDHCPToggle: Bool = false
     @State private var pendingDHCPTarget: Bool = false
 
+    private var isDark: Bool { colorScheme == .dark }
+
     public init(
         vm: IOSDashboardViewModel,
-        selectedTab: Binding<IOSControlCenterTab> = .constant(.radio),
+        selectedTab: Binding<IOSControlCenterTab> = .constant(.cellular),
         isWideLayout: Bool = false,
         bandGridColumns: Int = 5,
         bottomInset: CGFloat = 24
@@ -59,9 +60,9 @@ public struct IOSControlCenterView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.t("NC03 硬件控制中心", "NC03 Hardware Control Center"))
+                        Text(vm.t("频段与硬件控制", "Cellular & Hardware Controls"))
                             .font(.system(size: isWideLayout ? 17 : 18, weight: .bold, design: .rounded))
-                        Text(vm.t("直连 192.168.0.1 底层参数 · 锁频/桥接可能触发短时重连", "Direct 192.168.0.1 low-level controls"))
+                        Text(vm.t("直连 192.168.0.1 · 锁频或桥接变更可能引发短时重连", "Direct 192.168.0.1 · Band lock or bridge edits may briefly reconnect"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -73,61 +74,7 @@ public struct IOSControlCenterView: View {
                     selection: $selectedTab
                 ) { $0.title }
 
-                if !vm.snapshot.isConnectedToNC03 || !vm.snapshot.isLoggedIn {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text(!vm.snapshot.isConnectedToNC03
-                             ? vm.t("未连接到 NC03 (192.168.0.1) · 请连接 NC03 热点或打开「设置」开启演示模式", "Not connected to NC03 (192.168.0.1)")
-                             : vm.t("尚未登录 NC03 · 请在「设置」确认管理密码", "Confirm admin password in Settings"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        GlisseIOSPillButton(vm.t("重试", "Retry"), variant: .glass) {
-                            Task { await vm.forceRefreshNow() }
-                        }
-                    }
-                    .padding(10)
-                    .glisseInteractiveSurface(in: RoundedRectangle(cornerRadius: 12, style: .continuous), tint: .orange)
-                }
-
-                if vm.isScanningBands {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small).tint(GlissePalette.cyan)
-                        Text(vm.bandScanProgressText ?? vm.t("正在扫描周边频段...", "Scanning nearby bands..."))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(GlissePalette.cyan)
-                            .lineLimit(1)
-                        Spacer()
-                        GlisseIOSPillButton(vm.t("停止", "Stop"), variant: .destructive) {
-                            vm.stopBandScan()
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.fill)
-                } else if let busy = vm.activeControlTaskTitle {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small).tint(GlissePalette.cyan)
-                        Text(busy)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(GlissePalette.cyan)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.fill)
-                } else if let banner = vm.toastMessage {
-                    Text(banner)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(GlissePalette.cyan)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.cyan)
-                }
+                statusBannerSection
             }
             .padding(.horizontal, isWideLayout ? 4 : 18)
             .padding(.top, isWideLayout ? 7 : 12)
@@ -136,10 +83,10 @@ public struct IOSControlCenterView: View {
                 GlisseIOSContainer(spacing: 12) {
                     VStack(alignment: .leading, spacing: 12) {
                         switch selectedTab {
-                        case .radio:  radioTab
-                        case .power:  powerTab
-                        case .link:   linkTab
-                        case .system: systemTab
+                        case .cellular:
+                            cellularTab
+                        case .linkPower:
+                            linkPowerTab
                         }
                     }
                     .padding(.horizontal, isWideLayout ? 4 : 18)
@@ -166,29 +113,35 @@ public struct IOSControlCenterView: View {
                 selectedLTEBands = Set(newVal)
             }
         }
-        .alert(vm.t("确认应用 IP 透传（桥接模式）？", "Apply IP Passthrough (Bridge)?"), isPresented: $confirmPassthrough) {
+        .alert(vm.t("确认应用 IP 透传（桥接模式）？", "Apply IP Passthrough (Bridge Mode)?"), isPresented: $confirmPassthrough) {
             Button(vm.t("取消", "Cancel"), role: .cancel) {}
             Button(vm.t("确认并重启", "Apply & Reboot"), role: .destructive) {
                 Task { await vm.applyIPPassthrough(enabled: passthroughEnabled, lanType: passthroughLanType) }
             }
         } message: {
-            Text(vm.t("切换 IP 透传模式将使 NC03 自动重启，并将运营商 IP 透传给 \(passthroughLanType)。", "NC03 will reboot and pass carrier IP to \(passthroughLanType)."))
+            Text(vm.t(
+                "切换 IP 透传模式将使 NC03 自动重启，并将运营商 IP 透传给 \(passthroughLanType)。",
+                "NC03 will reboot and pass the carrier WAN IP directly to \(passthroughLanType)."
+            ))
         }
-        .alert(vm.t("确认重启 NC03 随身 Wi-Fi？", "Reboot NC03 Router?"), isPresented: $confirmReboot) {
+        .alert(vm.t("确认重启 NC03 随身 Wi-Fi？", "Reboot NC03 Pocket Router?"), isPresented: $confirmReboot) {
             Button(vm.t("取消", "Cancel"), role: .cancel) {}
-            Button(vm.t("立即重启", "Reboot"), role: .destructive) {
+            Button(vm.t("立即重启", "Reboot Now"), role: .destructive) {
                 Task { await vm.rebootRouter() }
             }
         } message: {
-            Text(vm.t("设备将在约 30 秒内完成软重启，期间网络短暂中断。", "Router will reboot in ~30s."))
+            Text(vm.t("设备将在约 30 秒内完成软重启，期间网络短暂中断。", "The router will reboot within ~30s."))
         }
-        .alert(vm.t("确认关闭 NC03 随身 Wi-Fi 电源？", "Power Off NC03 Router?"), isPresented: $confirmShutdown) {
+        .alert(vm.t("确认关闭 NC03 随身 Wi-Fi 电源？", "Power Off NC03 Pocket Router?"), isPresented: $confirmShutdown) {
             Button(vm.t("取消", "Cancel"), role: .cancel) {}
             Button(vm.t("立即关机", "Power Off"), role: .destructive) {
                 Task { await vm.shutdownRouter() }
             }
         } message: {
-            Text(vm.t("设备将立即关闭电源并断开网络，需按机身电源键或插电唤醒。", "Router will power off immediately; use power key or AC to wake."))
+            Text(vm.t(
+                "设备将立即关闭电源并断开网络，需按机身电源键或插电唤醒。",
+                "Router will power off immediately; use the physical button or USB-C to wake."
+            ))
         }
         .alert(
             pendingDHCPTarget
@@ -205,15 +158,104 @@ public struct IOSControlCenterView: View {
             Text(
                 pendingDHCPTarget
                     ? vm.t("开启后 NC03 将自动重启约 30 秒，并恢复分配 192.168.0.x 地址。", "NC03 will reboot for ~30s and resume assigning 192.168.0.x leases.")
-                    : vm.t("关闭后 NC03 将自动重启约 30 秒，由 Surge 或旁路由接管 DHCP；请确保已开启 Surge DHCP 或已设置静态网关 192.168.0.1。", "NC03 will reboot for ~30s so Surge or a side router can take over DHCP. Ensure Surge DHCP is running or use static gateway 192.168.0.1.")
+                    : vm.t("关闭后 NC03 将自动重启约 30 秒，由 Surge 或旁路由接管 DHCP；请确保已开启 Surge DHCP 或已设置静态网关 192.168.0.1。", "NC03 will reboot for ~30s so Surge or a side router can take over DHCP.")
             )
         }
     }
 
-    // MARK: - Tab 1: Radio
-    private var radioTab: some View {
+    @ViewBuilder
+    private var statusBannerSection: some View {
+        let warning = GlissePalette.warning(isDark: isDark)
+        let cyan = GlissePalette.cyan(isDark: isDark)
+        let fill = GlissePalette.fill(isDark: isDark)
+
+        if !vm.snapshot.isConnectedToNC03 || !vm.snapshot.isLoggedIn {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(warning)
+                Text(!vm.snapshot.isConnectedToNC03
+                     ? vm.t("未连接到 NC03 (192.168.0.1) · 请连接 NC03 热点", "Not connected to NC03 (192.168.0.1)")
+                     : vm.t("尚未登录 NC03 · 请在「设置」确认管理密码", "Confirm admin password in Settings"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                GlisseIOSPillButton(vm.t("重试", "Retry"), variant: .glass) {
+                    Task { await vm.forceRefreshNow() }
+                }
+            }
+            .padding(10)
+            .glisseInteractiveSurface(in: RoundedRectangle(cornerRadius: 12, style: .continuous), tint: warning)
+        }
+
+        if vm.isScanningBands {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).tint(cyan)
+                Text(vm.bandScanProgressText ?? vm.t("正在扫描周边频段...", "Scanning nearby bands..."))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(cyan)
+                    .lineLimit(1)
+                Spacer()
+                GlisseIOSPillButton(vm.t("停止", "Stop"), variant: .destructive) {
+                    vm.stopBandScan()
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glisseInteractiveSurface(in: Capsule(), tint: fill)
+        } else if let busy = vm.activeControlTaskTitle {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).tint(cyan)
+                Text(busy)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(cyan)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glisseInteractiveSurface(in: Capsule(), tint: fill)
+        } else if let banner = vm.toastMessage {
+            Text(banner)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(cyan)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .glisseInteractiveSurface(in: Capsule(), tint: cyan)
+        }
+    }
+
+    // MARK: - Tab 1: Cellular & Bands
+    private var cellularTab: some View {
         VStack(alignment: .leading, spacing: 12) {
-            controlCard(title: vm.t("5G NR 模式与网络制式", "5G NR Mode & RAT"), icon: "antenna.radiowaves.left.and.right") {
+            controlCard(title: vm.t("网络制式与 5G 组网", "RAT & 5G Architecture"), icon: "antenna.radiowaves.left.and.right") {
+                HStack {
+                    Text(vm.t("网络制式偏好", "RAT Preference"))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Spacer(minLength: 6)
+                    GlisseIOSOptionStrip(
+                        options: [
+                            ("5g only", vm.t("仅 5G", "5G Only")),
+                            ("auto", vm.t("自动", "Auto")),
+                            ("4g only", vm.t("仅 4G", "4G Only"))
+                        ],
+                        selection: Binding(
+                            get: {
+                                let cur = vm.snapshot.acqOrder.lowercased()
+                                if cur == "5g only" || cur == "sa" { return "5g only" }
+                                if cur == "4g only" { return "4g only" }
+                                return "auto"
+                            },
+                            set: { val in Task { await vm.updatePreferredNetworkMode(val) } }
+                        )
+                    )
+                }
+
+                Divider().opacity(isDark ? 0.28 : 0.45)
+
                 HStack {
                     Text(vm.t("5G 组网模式", "5G Mode"))
                         .font(.system(size: 13, weight: .medium))
@@ -233,45 +275,23 @@ public struct IOSControlCenterView: View {
                     )
                 }
 
-                Divider().opacity(0.28)
-
-                HStack {
-                    Text(vm.t("制式偏好", "RAT Mode"))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 6)
-                    GlisseIOSOptionStrip(
-                        options: [
-                            ("5g only", vm.t("仅 5G", "5G Only")),
-                            ("auto", vm.t("5G/4G", "Auto")),
-                            ("4g only", vm.t("仅 4G", "4G Only"))
-                        ],
-                        selection: Binding(
-                            get: {
-                                let cur = vm.snapshot.acqOrder.lowercased()
-                                if cur == "5g only" || cur == "sa" { return "5g only" }
-                                if cur == "4g only" { return "4g only" }
-                                return "auto"
-                            },
-                            set: { val in Task { await vm.updatePreferredNetworkMode(val) } }
+                if vm.snapshot.shouldShowSTPA {
+                    Divider().opacity(isDark ? 0.28 : 0.45)
+                    GlisseIOSToggleRow(
+                        vm.t("ST / PA 广域信号模式", "ST / PA Signal Mode"),
+                        subtitle: vm.snapshot.localizedComModeBadge,
+                        isOn: Binding(
+                            get: { vm.snapshot.rawComMode == "1" },
+                            set: { _ in Task { await vm.switchSTPAMode() } }
                         )
                     )
                 }
             }
 
-            controlCard(title: vm.t("隐藏功能解锁 · 5G / 4G 锁频", "Hidden 5G / 4G Band Lock"), icon: "lock.shield") {
-                Text(vm.t(
-                    "解锁官方网页端隐藏的锁频入口；支持一键扫描周边最强 5G/4G 频段并自动恢复原设置。",
-                    "Exposes stock-hidden band lock; scans nearby bands for peak RSRP/SINR."
-                ))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
+            controlCard(title: vm.t("5G / 4G 频段锁定与测速优选", "5G / 4G Band Lock & Scan"), icon: "lock.shield") {
                 HStack(spacing: 8) {
                     GlisseIOSPillButton(
-                        vm.t("扫描最优 5G", "Scan Best 5G"),
+                        vm.t("扫描周边最优 5G", "Scan Best 5G"),
                         icon: "dot.radiowaves.left.and.right",
                         variant: .filled,
                         isLoading: vm.isScanningBands
@@ -295,10 +315,10 @@ public struct IOSControlCenterView: View {
                         ? ["N1", "N3", "N28", "N41", "N77", "N78", "N79"]
                         : vm.snapshot.availableNR5GBands,
                     selection: $selectedNRBands,
-                    tint: GlissePalette.cyan
+                    tint: GlissePalette.cyan(isDark: isDark)
                 )
 
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
                 bandGridSection(
                     title: vm.t("4G LTE 频段", "4G LTE Bands"),
@@ -306,34 +326,34 @@ public struct IOSControlCenterView: View {
                         ? ["B1", "B3", "B5", "B8", "B38", "B41"]
                         : vm.snapshot.availableLTEBands,
                     selection: $selectedLTEBands,
-                    tint: GlissePalette.indigo
+                    tint: GlissePalette.indigo(isDark: isDark)
                 )
 
                 if !vm.bandScanResults.isEmpty {
-                    Divider().opacity(0.28)
+                    Divider().opacity(isDark ? 0.28 : 0.45)
                     bandScanRankingSection
                 }
 
                 let isLocked = !vm.snapshot.lockedNR5GBands.isEmpty || !vm.snapshot.lockedLTEBands.isEmpty
                 let statusTxt = isLocked
-                    ? vm.t("当前锁定: ", "Locked: ") + (vm.snapshot.lockedNR5GBands + vm.snapshot.lockedLTEBands).joined(separator: ",")
-                    : vm.t("当前状态: 未锁频 (自动)", "Status: Unlocked (Auto)")
+                    ? vm.t("已锁 ", "Locked ") + (vm.snapshot.lockedNR5GBands + vm.snapshot.lockedLTEBands).joined(separator: ",")
+                    : vm.t("未锁频 (自动)", "Unlocked (Auto)")
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(statusTxt)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(isLocked ? GlissePalette.cyan : .secondary)
+                        .foregroundStyle(isLocked ? GlissePalette.cyan(isDark: isDark) : .secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
 
                     HStack(spacing: 8) {
-                        GlisseIOSPillButton(vm.t("全解锁", "Unlock All"), variant: .glass) {
+                        GlisseIOSPillButton(vm.t("一键全解锁", "Unlock All"), variant: .glass) {
                             selectedNRBands.removeAll()
                             selectedLTEBands.removeAll()
                             Task { await vm.unlockAllBands() }
                         }
                         Spacer()
-                        GlisseIOSPillButton(vm.t("应用锁定", "Apply Lock"), icon: "lock.fill", variant: .filled) {
+                        GlisseIOSPillButton(vm.t("应用频段锁定", "Apply Lock"), icon: "lock.fill", variant: .filled) {
                             let nr = orderedSelection(selectedNRBands, against: vm.snapshot.availableNR5GBands)
                             let lte = orderedSelection(selectedLTEBands, against: vm.snapshot.availableLTEBands)
                             Task { await vm.applyBandLock(lteBands: lte, nr5gBands: nr) }
@@ -341,31 +361,59 @@ public struct IOSControlCenterView: View {
                     }
                 }
             }
+
+            controlCard(title: vm.t("蜂窝数据开关", "Cellular Data"), icon: "cellularbars") {
+                GlisseIOSToggleRow(
+                    vm.t("移动蜂窝数据", "Mobile Data"),
+                    isOn: Binding(
+                        get: { vm.snapshot.mobileDataEnabled },
+                        set: { val in Task { await vm.toggleMobileData(val) } }
+                    )
+                )
+
+                Divider().opacity(isDark ? 0.28 : 0.45)
+
+                GlisseIOSToggleRow(
+                    vm.t("国际 / 跨区数据漫游", "Data Roaming"),
+                    isOn: Binding(
+                        get: { vm.snapshot.dataRoamingEnabled },
+                        set: { val in Task { await vm.toggleDataRoaming(val) } }
+                    )
+                )
+            }
         }
     }
 
     private var bandScanRankingSection: some View {
         let bestBand = vm.bandScanResults.first(where: { $0.isCovered })?.band
+        let green = GlissePalette.onGreen(isDark: isDark)
+        let cyan = GlissePalette.cyan(isDark: isDark)
+
         return VStack(alignment: .leading, spacing: 8) {
             Text(vm.t("实测频段信号排行", "Measured Band Ranking"))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(GlissePalette.cyan)
+                .foregroundStyle(cyan)
 
             ForEach(vm.bandScanResults) { item in
                 let isBest = (item.band == bestBand)
                 HStack(spacing: 8) {
                     Text(item.band)
                         .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundStyle(isBest ? GlissePalette.onGreen : (item.isCovered ? .white : .secondary))
+                        .foregroundStyle(isBest ? green : (item.isCovered ? .primary : .secondary))
                         .frame(width: 38, alignment: .leading)
 
                     if isBest {
-                        Text(vm.t("最优", "Best"))
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(GlissePalette.onGreen.opacity(0.18), in: Capsule())
-                            .foregroundStyle(GlissePalette.onGreen)
+                        HStack(spacing: 3) {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10))
+                            Text(vm.t("最优", "Best"))
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(green.opacity(isDark ? 0.18 : 0.12), in: Capsule())
+                        .foregroundStyle(green)
                     }
 
                     Spacer()
@@ -375,16 +423,11 @@ public struct IOSControlCenterView: View {
                         let sinrStr = item.sinr.map { String(format: "%.1fdB", $0) } ?? "--"
                         Text("\(rsrpStr) · SINR \(sinrStr)")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(isBest ? .white : .secondary)
+                            .foregroundStyle(isBest ? .primary : .secondary)
                             .lineLimit(1)
-                    } else {
-                        Text(vm.t("无覆盖", "No Signal"))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
+                            .minimumScaleFactor(0.85)
 
-                    if item.isCovered {
-                        GlisseIOSPillButton(vm.t("锁定", "Lock"), variant: isBest ? .filled : .glass) {
+                        GlisseIOSPillButton(vm.t("锁此频段", "Lock"), variant: isBest ? .filled : .glass) {
                             if item.is5G {
                                 selectedNRBands = [item.band]
                                 selectedLTEBands.removeAll()
@@ -399,6 +442,10 @@ public struct IOSControlCenterView: View {
                                 )
                             }
                         }
+                    } else {
+                        Text(vm.t("无覆盖", "No Signal"))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -412,23 +459,32 @@ public struct IOSControlCenterView: View {
         tint: Color
     ) -> some View {
         let bestBand = vm.bandScanResults.first(where: { $0.isCovered })?.band
+        let scannedMap = Dictionary(uniqueKeysWithValues: vm.bandScanResults.map { ($0.band, $0) })
+        let green = GlissePalette.onGreen(isDark: isDark)
         let cols = max(4, bandGridColumns)
+
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Text(selection.wrappedValue.isEmpty ? vm.t("自动 (未锁)", "Auto") : vm.t("已选 \(selection.wrappedValue.count) 个", "\(selection.wrappedValue.count) Sel"))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(selection.wrappedValue.isEmpty ? Color.secondary : tint)
+                Text(
+                    selection.wrappedValue.isEmpty
+                        ? vm.t("自动 (未锁)", "Auto")
+                        : vm.t("已选 \(selection.wrappedValue.count) 个", "\(selection.wrappedValue.count) Sel")
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(selection.wrappedValue.isEmpty ? Color.secondary : tint)
             }
+
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
                 ForEach(available, id: \.self) { band in
                     let isSelected = selection.wrappedValue.contains(band)
+                    let scanned = scannedMap[band]
                     let isBest = (band == bestBand)
-                    let label = isBest ? "★ \(band)" : band
-                    let chipTint: Color = isBest && !isSelected ? GlissePalette.onGreen : tint
-                    GlisseIOSChoiceChip(label: label, isSelected: isSelected, tint: chipTint) {
+                    let chipTint: Color = isBest && !isSelected ? green : tint
+
+                    GlisseIOSChoiceChip(label: band, isSelected: isSelected, tint: chipTint) {
                         if isSelected {
                             selection.wrappedValue.remove(band)
                         } else {
@@ -437,9 +493,19 @@ public struct IOSControlCenterView: View {
                     }
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(isBest ? GlissePalette.onGreen.opacity(0.9) : Color.clear, lineWidth: 1.2)
+                            .strokeBorder(isBest ? green.opacity(0.9) : Color.clear, lineWidth: 1.2)
                             .allowsHitTesting(false)
                     )
+                    .overlay(alignment: .topTrailing) {
+                        if isBest {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 8))
+                                .foregroundStyle(green)
+                                .padding(3)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .opacity(scanned?.isCovered == false ? 0.45 : 1.0)
                 }
             }
         }
@@ -450,13 +516,15 @@ public struct IOSControlCenterView: View {
         return reference.filter { set.contains($0) }
     }
 
-    // MARK: - Tab 2: Power & Screen
-    private var powerTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            controlCard(title: vm.t("电池与充电保护", "Battery & Charge Protection"), icon: "battery.100.bolt") {
+    // MARK: - Tab 2: Link & Power
+    private var linkPowerTab: some View {
+        let cyan = GlissePalette.cyan(isDark: isDark)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            controlCard(title: vm.t("电池与电源策略", "Battery & Power Policy"), icon: "bolt.batteryblock.fill") {
                 GlisseIOSToggleRow(
                     vm.t("电池寿命保护模式", "Battery Safe-Charge Mode"),
-                    subtitle: vm.t("长期插电限充，防止电池高温鼓包", "Limits full charge during continuous USB power"),
+                    subtitle: vm.t("长期插电限充，防止电池高温鼓包", "Limits charge threshold when plugged in continuously"),
                     isOn: Binding(
                         get: { vm.snapshot.batterySafeChargeEnabled },
                         set: { newVal in
@@ -467,19 +535,19 @@ public struct IOSControlCenterView: View {
                     )
                 )
 
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
                 GlisseIOSToggleRow(
                     vm.t("插电自动开机", "Auto Power-On with AC"),
-                    subtitle: vm.t("接入电源即自动启动路由器", "Auto boots router when external power connects"),
+                    subtitle: vm.t("接入 USB-C 供电即自动启动路由器", "Boots router automatically when external power connects"),
                     isOn: Binding(
                         get: { vm.snapshot.acAutoStartEnabled },
                         set: { val in Task { await vm.toggleACAutoStart(val) } }
                     )
                 )
-            }
 
-            controlCard(title: vm.t("功耗策略与屏幕控制", "Power Policy & Screen"), icon: "display") {
+                Divider().opacity(isDark ? 0.28 : 0.45)
+
                 HStack {
                     Text(vm.t("电源运行策略", "Power Profile"))
                         .font(.system(size: 13, weight: .medium))
@@ -495,10 +563,10 @@ public struct IOSControlCenterView: View {
                     )
                 }
 
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
                 HStack {
-                    Text(vm.t("无设备休眠", "Auto Sleep"))
+                    Text(vm.t("无设备休眠", "Idle Auto-Sleep"))
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
@@ -511,39 +579,17 @@ public struct IOSControlCenterView: View {
                         )
                     )
                 }
-
-                Divider().opacity(0.28)
-
-                HStack {
-                    Text(vm.t("屏幕熄屏时间", "LCD Timeout"))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 6)
-                    GlisseIOSOptionStrip(
-                        options: [("15", "15s"), ("30", "30s"), ("60", "60s"), ("120", "120s")],
-                        selection: Binding(
-                            get: { vm.snapshot.lcdTurnOffSeconds },
-                            set: { val in Task { await vm.updateLCDTurnOffTime(val) } }
-                        )
-                    )
-                }
             }
-        }
-    }
 
-    // MARK: - Tab 3: Wi-Fi / USB / Bridge
-    private var linkTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            controlCard(title: vm.t("Wi-Fi 射频与无线救回", "Wi-Fi Radio & AP Rescue"), icon: "wifi") {
+            controlCard(title: vm.t("无线、USB-C 与网络透传", "Wi-Fi, USB-C & Routing"), icon: "wifi") {
                 HStack {
-                    Text(vm.t("发射功率", "TX Power"))
+                    Text(vm.t("Wi-Fi 发射功率", "Wi-Fi TX Power"))
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                     Spacer(minLength: 6)
                     GlisseIOSOptionStrip(
-                        options: [("20", "100%"), ("10", "50%"), ("7", "25%"), ("4", "12%")],
+                        options: [("20", "100%"), ("10", "50%"), ("7", "25%")],
                         selection: Binding(
                             get: { vm.snapshot.wifiTxPowerLevel },
                             set: { val in Task { await vm.updateWifiTxPower(val) } }
@@ -551,39 +597,13 @@ public struct IOSControlCenterView: View {
                     )
                 }
 
-                Divider().opacity(0.28)
-
-                HStack {
-                    Text(vm.t("访问隔离", "Isolation"))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 6)
-                    GlisseIOSOptionStrip(
-                        options: [
-                            ("non_isolate&disable", vm.t("关闭", "Off")),
-                            ("non_isolate&enable", vm.t("禁后台", "No Admin")),
-                            ("isolate&disable", vm.t("AP 隔离", "AP Isolate"))
-                        ],
-                        selection: Binding(
-                            get: { "\(vm.snapshot.wifiApIsolate)&\(vm.snapshot.wifiPrivacySwitch)" },
-                            set: { val in
-                                let parts = val.split(separator: "&").map(String.init)
-                                if parts.count == 2 {
-                                    Task { await vm.updateWifiPrivacy(isolate: parts[0], priSwitch: parts[1]) }
-                                }
-                            }
-                        )
-                    )
-                }
-
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(vm.t("Wi-Fi 无线广播恢复", "Wi-Fi Broadcast Rescue"))
                             .font(.system(size: 13, weight: .medium))
-                        Text(vm.t("退出 ECO 省电并强制启用 5GHz AP", "Exits ECO mode & forces 5GHz AP back on"))
+                        Text(vm.t("退出 ECO 省电并强制开启 5GHz AP", "Exits ECO mode & forces 5GHz AP back on"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
@@ -592,40 +612,23 @@ public struct IOSControlCenterView: View {
                         Task { await vm.recoverWifiNow() }
                     }
                 }
-            }
 
-            controlCard(title: vm.t("USB-C 直连有线共享", "USB-C Wired Tethering"), icon: "cable.connector") {
+                Divider().opacity(isDark ? 0.28 : 0.45)
+
                 GlisseIOSToggleRow(
-                    vm.t("启用 USB-C 网络共享", "Enable USB-C Tethering"),
-                    subtitle: vm.t("支持数据线直连电脑或手机当有线网卡", "Use USB-C cable directly as a wired NIC"),
+                    vm.t("USB-C 网络共享", "USB-C Tethering"),
+                    subtitle: vm.t("数据线直连电脑或手机当有线网卡", "Use USB-C cable directly as a wired NIC"),
                     isOn: Binding(
                         get: { vm.snapshot.usbTetheringEnabled },
                         set: { val in Task { await vm.toggleUSBTethering(val) } }
                     )
                 )
 
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
-                HStack {
-                    Text(vm.t("USB 控制器速率", "USB Speed"))
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                    Spacer(minLength: 6)
-                    GlisseIOSOptionStrip(
-                        options: [("3.0", "USB 3.0"), ("2.0", "USB 2.0")],
-                        selection: Binding(
-                            get: { vm.snapshot.usbSpeedType },
-                            set: { val in Task { await vm.updateUSBSpeedType(val) } }
-                        )
-                    )
-                }
-            }
-
-            controlCard(title: vm.t("DHCP 服务器 & IPv6（Surge / 旁路由接管）", "DHCP Server & IPv6 (Surge / Side Router)"), icon: "server.rack") {
                 GlisseIOSToggleRow(
-                    vm.t("启用 NC03 DHCP 服务器", "Enable NC03 DHCP Server"),
-                    subtitle: vm.t("关闭后可交给 Surge 或旁路由分配网关与 DHCP（需重启 NC03）", "Disable to let Surge or a side router take over DHCP & gateway (reboots NC03)"),
+                    vm.t("NC03 DHCP 服务器", "NC03 DHCP Server"),
+                    subtitle: vm.t("关闭后可由 Surge / 旁路由接管 DHCP（需重启）", "Disable to let Surge / side router serve DHCP (reboots)"),
                     isOn: Binding(
                         get: { vm.snapshot.dhcpServerEnabled },
                         set: { val in
@@ -637,22 +640,11 @@ public struct IOSControlCenterView: View {
                     )
                 )
 
-                Text(
-                    vm.snapshot.dhcpServerEnabled
-                        ? (vm.snapshot.dhcpPoolSummary.isEmpty
-                           ? vm.t("状态: DHCP 已开启", "Status: DHCP Enabled")
-                           : vm.t("状态: DHCP 已开启 (\(vm.snapshot.dhcpPoolSummary))", "Status: DHCP Enabled (\(vm.snapshot.dhcpPoolSummary))"))
-                        : vm.t("状态: DHCP 已关闭（Surge / 旁路由接管模式）", "Status: DHCP Disabled (Side-Router Mode)")
-                )
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(vm.snapshot.dhcpServerEnabled ? Color.secondary : Color.orange)
-                .lineLimit(1)
-
-                Divider().opacity(0.28)
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
                 GlisseIOSToggleRow(
-                    vm.t("启用蜂窝 IPv6（IPv4/IPv6 双栈）", "Enable Cellular IPv6 (Dual-Stack)"),
-                    subtitle: vm.t("关闭后将 APN 切为仅 IPv4，防止 IPv6 DNS 绕过 Surge（短时重拨，无需重启）", "Switches APN to IPv4-only so IPv6 DNS cannot bypass Surge (brief redial, no reboot)"),
+                    vm.t("蜂窝 IPv6 双栈", "Cellular IPv6 Dual-Stack"),
+                    subtitle: vm.t("关闭后切换为仅 IPv4（短时重拨）", "Disable to use IPv4-only APN (brief redial)"),
                     isOn: Binding(
                         get: { vm.snapshot.ipv6Enabled },
                         set: { val in
@@ -663,25 +655,16 @@ public struct IOSControlCenterView: View {
                     )
                 )
 
-                Text(
-                    vm.snapshot.ipv6Enabled
-                        ? vm.t("协议: IPv4 / IPv6 双栈", "Protocol: IPv4 / IPv6 Dual-Stack")
-                        : vm.t("协议: 仅 IPv4（IPv6 已关闭）", "Protocol: IPv4 Only (IPv6 Disabled)")
-                )
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(vm.snapshot.ipv6Enabled ? Color.secondary : GlissePalette.onGreen)
-                .lineLimit(1)
-            }
+                Divider().opacity(isDark ? 0.28 : 0.45)
 
-            controlCard(title: vm.t("IP 透传（桥接模式）", "IP Passthrough (Bridge)"), icon: "arrow.left.arrow.right.circle") {
                 GlisseIOSToggleRow(
-                    vm.t("开启 IP 透传", "Enable IP Passthrough"),
-                    subtitle: vm.t("关闭本地 NAT，直接把运营商 IP 透传给下游设备", "Passes carrier IP directly to downstream device"),
+                    vm.t("IP 透传（桥接模式）", "IP Passthrough (Bridge)"),
+                    subtitle: vm.t("关闭本地 NAT，将运营商 IP 透传至下游设备", "Disables local NAT and passes carrier IP downstream"),
                     isOn: $passthroughEnabled
                 )
 
                 HStack {
-                    Text(vm.t("出口介质", "Target"))
+                    Text(vm.t("透传出口", "Target"))
                         .font(.system(size: 13, weight: .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
@@ -702,157 +685,78 @@ public struct IOSControlCenterView: View {
                     }
                 }
             }
-        }
-    }
 
-    // MARK: - Tab 4: Hardware, Redial & System
-    private var systemTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            controlCard(title: vm.t("NC03 实时硬件性能监视", "NC03 Live Hardware Telemetry"), icon: "cpu") {
-                let cpu = vm.snapshot.cpuUsagePercent ?? 0
-                let ramRatio = vm.snapshot.ramUsageRatio
-                let ramPct = Int((ramRatio * 100.0).rounded())
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(vm.t("CPU 负载", "CPU Load"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(vm.snapshot.cpuUsagePercent.map { "\($0)%" } ?? "--%")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    }
-                    GlisseIOSProgressBar(
-                        value: Double(min(100, max(0, cpu))) / 100.0,
-                        startColor: cpu >= 80 ? .orange : GlissePalette.cyan,
-                        endColor: cpu >= 80 ? .red : GlissePalette.fill
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(vm.t("内存占用", "Memory Usage"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("\(vm.snapshot.ramUsageText) (\(ramPct)%)")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    }
-                    GlisseIOSProgressBar(
-                        value: ramRatio,
-                        startColor: ramRatio >= 0.9 ? .orange : GlissePalette.indigo,
-                        endColor: ramRatio >= 0.9 ? .red : GlissePalette.fill
-                    )
-                }
-
-                HStack {
-                    Text(vm.t("载波聚合 (CA)", "Carrier Aggregation (CA)"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(vm.snapshot.carrierAggregationActive ? vm.t("已激活", "Active") : vm.t("未激活", "Inactive"))
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(vm.snapshot.carrierAggregationActive ? GlissePalette.onGreen : .secondary)
-                }
-            }
-
-            controlCard(title: vm.t("蜂窝重拨与数据开关", "Cellular Redial & Data"), icon: "arrow.triangle.2.circlepath") {
-                HStack {
+            controlCard(title: vm.t("设备电源控制", "Device Power Actions"), icon: "power") {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.t("一键断网重拨（刷新公网 IP）", "One-Click Redial (New Public IP)"))
+                        Text(vm.t("重启或安全关机", "Reboot or Power Off"))
                             .font(.system(size: 13, weight: .medium))
-                        Text(vm.t("断开数据 2.5 秒后自动恢复并重测出口 IP", "Cycles data off 2.5s and refreshes public IP"))
+                        Text(vm.t("软重启约需 30 秒；关机后需按键或插电唤醒", "Soft reboot takes ~30s; wake via button or USB-C"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    GlisseIOSPillButton(
-                        vm.isRedialing ? vm.t("重拨中...", "Redialing") : vm.t("立即重拨", "Redial"),
-                        icon: "arrow.clockwise",
-                        variant: .filled,
-                        isLoading: vm.isRedialing
-                    ) {
-                        Task { await vm.redialForNewIP() }
-                    }
-                }
-
-                Divider().opacity(0.28)
-
-                GlisseIOSToggleRow(
-                    vm.t("移动蜂窝数据开关", "Cellular Mobile Data"),
-                    isOn: Binding(
-                        get: { vm.snapshot.mobileDataEnabled },
-                        set: { val in Task { await vm.toggleMobileData(val) } }
-                    )
-                )
-
-                GlisseIOSToggleRow(
-                    vm.t("国际 / 跨区数据漫游", "Data Roaming"),
-                    isOn: Binding(
-                        get: { vm.snapshot.dataRoamingEnabled },
-                        set: { val in Task { await vm.toggleDataRoaming(val) } }
-                    )
-                )
-            }
-
-            controlCard(title: vm.t("电源维护与设备重启", "Standby & Reboot"), icon: "power") {
-                GlisseIOSToggleRow(
-                    vm.t("快启待机模式", "Fast Boot Standby"),
-                    subtitle: vm.t("启用低功耗假关机以秒级唤醒", "Low-power suspend for quick wake"),
-                    isOn: Binding(
-                        get: { vm.snapshot.fastBootEnabled },
-                        set: { val in Task { await vm.toggleFastBoot(val) } }
-                    )
-                )
-
-                Divider().opacity(0.28)
-
-                HStack {
-                    Text(vm.t("远程软重启 NC03", "Remote Reboot NC03"))
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    GlisseIOSPillButton(vm.t("重启设备", "Reboot"), icon: "arrow.counterclockwise", variant: .destructive) {
+                    GlisseIOSPillButton(vm.t("重启设备", "Reboot"), icon: "arrow.counterclockwise", variant: .glass) {
                         confirmReboot = true
                     }
-                }
-
-                Divider().opacity(0.28)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.t("远程安全关机 NC03", "Remote Power Off NC03"))
-                            .font(.system(size: 13, weight: .medium))
-                        Text(vm.t("立即关闭电源（需按键或插电唤醒）", "Powers off immediately (wake via button or AC)"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
                     GlisseIOSPillButton(vm.t("立即关机", "Power Off"), icon: "power", variant: .destructive) {
                         confirmShutdown = true
                     }
                 }
             }
 
-            controlCard(title: vm.t("WAN 链路 & 硬件指纹", "WAN Link & Hardware Info"), icon: "network") {
-                copyableDetailRow(vm.t("蜂窝网卡", "WWAN Interface"), value: vm.snapshot.wanInterfaceName)
-                copyableDetailRow("WAN IPv4", value: vm.snapshot.wanIP)
-                copyableDetailRow(vm.t("默认网关", "Gateway"), value: vm.snapshot.wanGateway)
-                copyableDetailRow("IMEI", value: vm.snapshot.deviceIMEI, maskPrefix: 6, maskSuffix: 4)
-                copyableDetailRow(vm.t("序列号 SN", "Serial No."), value: vm.snapshot.deviceSN, maskPrefix: 4, maskSuffix: 4)
-                copyableDetailRow(vm.t("固件版本", "Firmware"), value: vm.snapshot.softwareVersion)
-            }
+            DisclosureGroup(
+                isExpanded: $showFirmwareDetails,
+                content: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Divider().opacity(isDark ? 0.28 : 0.45).padding(.top, 4)
+                        copyableDetailRow(vm.t("固件版本", "Firmware"), value: vm.snapshot.softwareVersion)
+                        copyableDetailRow(vm.t("基带版本", "Modem FW"), value: vm.snapshot.modemVersion)
+                        copyableDetailRow("WAN IPv4", value: vm.snapshot.wanIP)
+                        copyableDetailRow(vm.t("网关", "Gateway"), value: vm.snapshot.wanGateway)
+                        let dnsCombined = [vm.snapshot.wanDNS, vm.snapshot.wanDNS2]
+                            .filter { !$0.isEmpty && $0 != "-" }
+                            .joined(separator: " / ")
+                        copyableDetailRow("DNS", value: dnsCombined.isEmpty ? "-" : dnsCombined)
+                        copyableDetailRow("WAN IPv6", value: vm.snapshot.wanIPv6)
+                        copyableDetailRow(
+                            "SIM ICCID",
+                            value: vm.snapshot.simICCID,
+                            maskedValue: ByteFormatter.maskedICCID(vm.snapshot.simICCID)
+                        )
+                        copyableDetailRow(
+                            "IMEI",
+                            value: vm.snapshot.deviceIMEI,
+                            maskedValue: maskMiddle(vm.snapshot.deviceIMEI, prefix: 6, suffix: 4)
+                        )
+                    }
+                    .padding(.top, 4)
+                },
+                label: {
+                    Label(vm.t("设备固件与链路详情", "Device Firmware & Link Details"), systemImage: "info.circle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(cyan)
+                        .symbolRenderingMode(.hierarchical)
+                }
+            )
+            .glisseIOSCard(cornerRadius: 18, padding: 14)
         }
     }
 
-    private func copyableDetailRow(_ title: String, value: String, maskPrefix: Int = 0, maskSuffix: Int = 0) -> some View {
+    private func maskMiddle(_ value: String, prefix: Int, suffix: Int) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "-" else { return "-" }
+        guard trimmed.count > prefix + suffix + 2 else { return trimmed }
+        return "\(trimmed.prefix(prefix))••••\(trimmed.suffix(suffix))"
+    }
+
+    private func copyableDetailRow(_ title: String, value: String, maskedValue: String? = nil) -> some View {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayVal: String = {
-            guard !trimmed.isEmpty, trimmed != "-" else { return "-" }
-            if maskPrefix > 0 && maskSuffix > 0 && trimmed.count > (maskPrefix + maskSuffix + 2) {
-                return "\(trimmed.prefix(maskPrefix))••••\(trimmed.suffix(maskSuffix))"
-            }
-            return trimmed
+            if trimmed.isEmpty || trimmed == "-" { return "-" }
+            return maskedValue ?? trimmed
         }()
+
         return Button {
             guard !trimmed.isEmpty, trimmed != "-" else { return }
             Haptics.tap()
@@ -863,10 +767,12 @@ public struct IOSControlCenterView: View {
                 Text(title)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
                 Text(displayVal)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
         .buttonStyle(.plain)
@@ -876,7 +782,7 @@ public struct IOSControlCenterView: View {
         VStack(alignment: .leading, spacing: 11) {
             Label(title, systemImage: icon)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(GlissePalette.cyan)
+                .foregroundStyle(GlissePalette.cyan(isDark: isDark))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

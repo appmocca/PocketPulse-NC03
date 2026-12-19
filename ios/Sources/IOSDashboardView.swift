@@ -10,10 +10,11 @@ public struct IOSDashboardView: View {
     public var bottomInset: CGFloat = 24
     public var onOpenControls: ((IOSControlCenterTab) -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var maskIPs: Bool = true
-    @State private var selectedDay: DayThroughputRecord? = nil
     @State private var showClientsSheet: Bool = false
-    @State private var shareImageItem: ShareImageWrapper? = nil
+
+    private var isDark: Bool { colorScheme == .dark }
 
     public init(
         vm: IOSDashboardViewModel,
@@ -35,22 +36,27 @@ public struct IOSDashboardView: View {
         ScrollView {
             GlisseIOSContainer(spacing: 12) {
                 VStack(spacing: 12) {
-                    statusHeaderCard
-                    speedHeroCard
-                    dataUsageCard
-                    latencyAndRFSection
-                    hardwareBarCard
-                    if !isDualPane {
+                    statusHeaderZone
+
+                    if vm.snapshot.isConnectedToNC03 {
+                        speedAndHealthZone
+                        dataUsageZone
                         quickActionRow
+                    } else {
+                        offlineStandbyZone
                     }
+
                     if let banner = vm.toastMessage {
                         Text(banner)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(GlissePalette.cyan)
+                            .foregroundStyle(GlissePalette.cyan(isDark: isDark))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .glisseInteractiveSurface(in: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: GlissePalette.cyan)
+                            .glisseInteractiveSurface(
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                                tint: GlissePalette.cyan(isDark: isDark)
+                            )
                             .transition(.opacity)
                     }
                 }
@@ -65,130 +71,192 @@ public struct IOSDashboardView: View {
         .sheet(isPresented: $showClientsSheet) {
             IOSClientsSheetView(vm: vm)
         }
-        .sheet(item: $shareImageItem) { wrapper in
-            IOSShareSheet(activityItems: [wrapper.image])
-        }
     }
 
-    // MARK: - Header Status Card
-    private var statusHeaderCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(vm.snapshot.isConnectedToNC03 ? (vm.snapshot.isLoggedIn ? Color.green : Color.orange) : Color.secondary)
-                        .frame(width: 8.5, height: 8.5)
-                    Text(vm.snapshot.productName)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                }
+    // MARK: - Zone 1: Header
+    private var statusHeaderZone: some View {
+        let cyan = GlissePalette.cyan(isDark: isDark)
+        let warning = GlissePalette.warning(isDark: isDark)
+        let onGreen = GlissePalette.onGreen(isDark: isDark)
 
-                Spacer(minLength: 4)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 7) {
+                Circle()
+                    .fill(
+                        vm.snapshot.isConnectedToNC03
+                            ? (vm.snapshot.isLoggedIn ? onGreen : warning)
+                            : Color.secondary
+                    )
+                    .frame(width: 8.5, height: 8.5)
 
-                HStack(spacing: 6) {
-                    if vm.snapshot.isConnectedToNC03 {
-                        Text(vm.snapshot.cellularModeTag)
+                let headerTitle = (vm.snapshot.isConnectedToNC03 && vm.snapshot.operatorName != "-")
+                    ? vm.snapshot.localizedOperatorName
+                    : vm.snapshot.productName
+                Text(headerTitle)
+                    .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                if vm.snapshot.isConnectedToNC03 {
+                    let cellularTag = vm.snapshot.band.map { "\(vm.snapshot.cellularModeTag) · \($0)" } ?? vm.snapshot.cellularModeTag
+                    Button {
+                        Haptics.tap()
+                        onOpenControls?(.cellular)
+                    } label: {
+                        Text(cellularTag)
                             .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(GlissePalette.fill)
-                            .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.fill)
-
-                        if let band = vm.snapshot.band {
-                            Button {
-                                Haptics.tap()
-                                onOpenControls?(.radio)
-                            } label: {
-                                Text(band)
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .foregroundStyle(GlissePalette.cyan)
-                                    .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.cyan)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } else {
-                        Text(vm.t("未连 NC03", "Offline"))
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .foregroundStyle(.orange)
-                            .glisseInteractiveSurface(in: Capsule(), tint: .orange)
+                            .padding(.vertical, 3.5)
+                            .foregroundStyle(cyan)
+                            .glisseInteractiveSurface(in: Capsule(), tint: cyan)
                     }
-
-                    HStack(spacing: 3.5) {
-                        let batIcon = vm.snapshot.isCharging
-                            ? "battery.100.bolt"
-                            : (vm.snapshot.isOTGCharging ? "bolt.horizontal.fill" : "battery.75")
-                        let batTint: Color = vm.snapshot.isCharging
-                            ? GlissePalette.onGreen
-                            : (vm.snapshot.isOTGCharging ? .orange : GlissePalette.cyan)
-                        Image(systemName: batIcon)
-                            .font(.system(size: 11))
-                            .foregroundStyle(batTint)
-                        Text(vm.snapshot.batteryPercent.map { "\($0)%" } ?? "--%")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        if vm.snapshot.batterySafeChargeEnabled {
-                            Image(systemName: "checkmark.shield.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(GlissePalette.onGreen)
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .glisseInteractiveSurface(in: Capsule())
-                }
-            }
-
-            HStack(spacing: 4.5) {
-                badgePill(vm.snapshot.localizedSimSlotBadge, tint: .cyan)
-                badgePill(vm.snapshot.networkTypeBadge, tint: .blue)
-                badgePill(vm.linkMedium.displayTitle, tint: .indigo)
-
-                if !isDualPane && hinge.isHingeHardwareDetected {
-                    badgePill(hinge.localizedPostureLabel(vm.t), tint: .mint)
-                } else if !isDualPane && vm.isDemoMode {
-                    badgePill("DEMO", tint: .purple)
+                    .buttonStyle(.plain)
                 }
 
                 Spacer(minLength: 4)
 
-                if vm.snapshot.isConnectedToNC03 {
-                    let opName = vm.snapshot.localizedOperatorName
-                    let opText = opName == "-" ? vm.snapshot.networkTypeBadge : opName
-                    Text("\(vm.snapshot.localizedUptimeText) · \(opText)")
+                if vm.snapshot.isConnectedToNC03, let temp = vm.snapshot.temperatureC, temp >= 45.0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "thermometer.high")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(String(format: "%.0f°C", temp))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(warning)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .glisseInteractiveSurface(in: Capsule(), tint: warning)
+                }
+
+                if vm.snapshot.isConnectedToNC03 || vm.snapshot.batteryPercent != nil {
+                    batteryPill
+                } else {
+                    Text(vm.t("未连 NC03", "Offline"))
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .foregroundStyle(warning)
+                        .glisseInteractiveSurface(in: Capsule(), tint: warning)
+                }
+            }
+
+            if vm.snapshot.isConnectedToNC03 {
+                HStack(alignment: .center, spacing: 6) {
+                    let indigo = GlissePalette.indigo(isDark: isDark)
+                    Text(vm.linkMedium.displayTitle)
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(indigo.opacity(isDark ? 0.20 : 0.12), in: Capsule())
+                        .foregroundStyle(indigo)
+
+                    if !isDualPane && hinge.isHingeHardwareDetected {
+                        let mint = GlissePalette.mint(isDark: isDark)
+                        Text(hinge.localizedPostureLabel(vm.t))
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(mint.opacity(isDark ? 0.18 : 0.12), in: Capsule())
+                            .foregroundStyle(mint)
+                    }
+
+                    signalBarsView(level: vm.snapshot.signalLevel)
+
+                    let rfSummaryParts: [String] = [
+                        vm.snapshot.rsrp.map { "\($0) dBm" },
+                        vm.snapshot.sinr.map { String(format: "SINR %.1f dB", $0) }
+                    ].compactMap { $0 }
+                    if !rfSummaryParts.isEmpty {
+                        Text(rfSummaryParts.joined(separator: " · "))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(vm.t("在线 \(vm.snapshot.localizedUptimeText)", "Up \(vm.snapshot.localizedUptimeText)"))
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                } else {
-                    Text(vm.localIP == "-" ? vm.t("请连 NC03 Wi-Fi", "Join NC03 Wi-Fi") : vm.localIP)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }
         .glisseIOSCard(cornerRadius: 18, padding: 13)
     }
 
-    // MARK: - Speed Hero Card
-    private var speedHeroCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var batteryPill: some View {
+        let pct = vm.snapshot.batteryPercent
+        let isLow = (pct ?? 100) <= 15
+        let icon: String = {
+            if vm.snapshot.isCharging { return "battery.100.bolt" }
+            if vm.snapshot.isOTGCharging { return "bolt.horizontal.fill" }
+            if isLow { return "battery.25" }
+            return "battery.75"
+        }()
+        let tint: Color = {
+            if vm.snapshot.isCharging { return GlissePalette.onGreen(isDark: isDark) }
+            if vm.snapshot.isOTGCharging { return GlissePalette.warning(isDark: isDark) }
+            if isLow { return GlissePalette.destructive(isDark: isDark) }
+            return GlissePalette.cyan(isDark: isDark)
+        }()
+
+        return HStack(spacing: 3.5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(pct.map { "\($0)%" } ?? "--%")
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+            if vm.snapshot.batterySafeChargeEnabled {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(GlissePalette.onGreen(isDark: isDark))
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 3.5)
+        .glisseInteractiveSurface(in: Capsule())
+    }
+
+    private func signalBarsView(level: Int) -> some View {
+        let activeCount = max(0, min(4, level))
+        let activeColor = GlissePalette.fill(isDark: isDark)
+        return HStack(alignment: .bottom, spacing: 2.5) {
+            ForEach(0..<4, id: \.self) { idx in
+                RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                    .fill(idx < activeCount ? activeColor : activeColor.opacity(0.22))
+                    .frame(width: 3.5, height: CGFloat(4.5 + Double(idx) * 2.4))
+            }
+        }
+        .frame(height: 12, alignment: .bottom)
+    }
+
+    // MARK: - Zone 2: Speed Waveform & Link Health Card
+    private var speedAndHealthZone: some View {
+        let cyan = GlissePalette.cyan(isDark: isDark)
+        let indigo = GlissePalette.indigo(isDark: isDark)
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Text(vm.snapshot.isConnectedToNC03 ? vm.t("↓ 整机下行", "↓ Down") : vm.t("↓ 实时下行", "↓ Download"))
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(cyan)
+                        Text(vm.t("下行", "Download"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -199,8 +267,8 @@ public struct IOSDashboardView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2)
-                            .background(Color.cyan.opacity(0.18), in: Capsule())
-                            .foregroundStyle(.cyan)
+                            .background(cyan.opacity(isDark ? 0.16 : 0.12), in: Capsule())
+                            .foregroundStyle(cyan)
                     }
                     Text(ByteFormatter.speedString(vm.currentDownloadBps))
                         .font(.system(size: 26, weight: .bold, design: .rounded))
@@ -209,19 +277,24 @@ public struct IOSDashboardView: View {
                         .contentTransition(.numericText())
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(vm.snapshot.isConnectedToNC03 ? vm.t("↑ 整机上行", "↑ Up") : vm.t("↑ 实时上行", "↑ Upload"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(indigo)
+                        Text(vm.t("上行", "Upload"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                     Text(ByteFormatter.speedString(vm.currentUploadBps))
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
-                        .foregroundStyle(.primary.opacity(0.9))
+                        .foregroundStyle(.primary.opacity(0.90))
                         .contentTransition(.numericText())
                 }
             }
@@ -235,7 +308,7 @@ public struct IOSDashboardView: View {
                     .interpolationMethod(.catmullRom)
                     .foregroundStyle(
                         LinearGradient(
-                            colors: [Color.cyan.opacity(0.42), Color.cyan.opacity(0.02)],
+                            colors: [cyan.opacity(isDark ? 0.40 : 0.28), cyan.opacity(0.02)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -248,7 +321,7 @@ public struct IOSDashboardView: View {
                     )
                     .interpolationMethod(.catmullRom)
                     .lineStyle(StrokeStyle(lineWidth: 2.0))
-                    .foregroundStyle(Color.cyan)
+                    .foregroundStyle(cyan)
 
                     LineMark(
                         x: .value("Sec", idx),
@@ -257,455 +330,308 @@ public struct IOSDashboardView: View {
                     )
                     .interpolationMethod(.catmullRom)
                     .lineStyle(StrokeStyle(lineWidth: 1.4, dash: [3, 2]))
-                    .foregroundStyle(Color.indigo)
+                    .foregroundStyle(indigo)
                 }
             }
             .chartXAxis(.hidden)
             .chartYAxis {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { val in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4, dash: [2, 3]))
-                        .foregroundStyle(Color.white.opacity(0.14))
+                        .foregroundStyle(Color.primary.opacity(0.12))
                     AxisValueLabel {
                         if let mb = val.as(Double.self) {
                             Text(String(format: "%.1fM", mb))
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
             }
-            .frame(height: 102)
-        }
-        .glisseIOSCard()
-    }
+            .frame(height: 118)
 
-    // MARK: - Traffic Stats & Monthly Heatmap
-    private var dataUsageCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(vm.t("流量统计", "Data Usage"), systemImage: "infinity.circle.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.cyan)
-                Spacer()
-                if let picked = selectedDay {
-                    Text(picked.isFuture
-                         ? "\(picked.dateKey.suffix(5)): \(vm.t("未到日期", "Upcoming"))"
-                         : "\(picked.dateKey.suffix(5)): \(ByteFormatter.volumeString(picked.effectiveTotalBytes))")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(picked.isFuture ? Color.secondary : Color.cyan)
-                } else {
-                    Text(vm.t("当月日度热力晶格", "Monthly Heatmap"))
+            Divider().opacity(isDark ? 0.35 : 0.55)
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    pingPill(
+                        label: vm.t("内网网关", "LAN"),
+                        valueMs: vm.lanLatencyMs,
+                        thresholdGood: 8,
+                        thresholdWarn: 25
+                    )
+                    Text("·")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
+                    pingPill(
+                        label: vm.t("5G 基站", "5G WAN"),
+                        valueMs: vm.wanLatencyMs,
+                        thresholdGood: 45,
+                        thresholdWarn: 95
+                    )
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        Haptics.tap()
+                        showClientsSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(vm.t("\(vm.effectiveClientCount) 台终端", "\(vm.effectiveClientCount) Devices"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .foregroundStyle(.primary)
+                        .glisseInteractiveSurface(in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                HStack(spacing: 6) {
+                    let wanRaw = vm.snapshot.wanIP
+                    let wanDisplay = (maskIPs && wanRaw != "-") ? ByteFormatter.maskedIP(wanRaw) : wanRaw
+                    Button {
+                        copyAddress(wanRaw, label: "WAN")
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("WAN")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(wanDisplay)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 4)
+
+                    let exitRaw = vm.publicIP.displayIP
+                    let isProbing = (exitRaw == "探测中..." || exitRaw == "Probing...")
+                    let exitDisplay = (maskIPs && exitRaw != "-" && !isProbing) ? ByteFormatter.maskedIP(exitRaw) : exitRaw
+                    Button {
+                        guard !isProbing else { return }
+                        copyAddress(exitRaw, label: vm.t("公网出口", "Exit IP"))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(cyan)
+                            if !vm.publicIP.regionBadge.isEmpty {
+                                Text(vm.publicIP.regionBadge)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(exitDisplay)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.primary)
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Haptics.tap()
+                        maskIPs.toggle()
+                    } label: {
+                        Image(systemName: maskIPs ? "eye.slash" : "eye")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .glisseIOSCard(cornerRadius: 18, padding: 14)
+    }
+
+    private func pingPill(label: String, valueMs: Double?, thresholdGood: Double, thresholdWarn: Double) -> some View {
+        let dotColor: Color = {
+            guard let v = valueMs else { return .secondary }
+            if v <= thresholdGood { return GlissePalette.onGreen(isDark: isDark) }
+            if v <= thresholdWarn { return GlissePalette.warning(isDark: isDark) }
+            return GlissePalette.destructive(isDark: isDark)
+        }()
+        let msText: String = {
+            guard let v = valueMs else { return "-- ms" }
+            return v < 10 ? String(format: "%.1fms", v) : String(format: "%.0fms", v)
+        }()
+
+        return HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+            Text(msText)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func copyAddress(_ raw: String, label: String) {
+        guard !raw.isEmpty, raw != "-" else { return }
+        Haptics.tap()
+        UIPasteboard.general.string = raw
+        vm.showToast(vm.t("已复制 \(label): \(raw)", "Copied \(label): \(raw)"))
+    }
+
+    // MARK: - Zone 3: Clean Data Usage Card
+    private var dataUsageZone: some View {
+        let cyan = GlissePalette.cyan(isDark: isDark)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(vm.t("流量统计", "Data Usage"), systemImage: "chart.bar.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(cyan)
+                    .lineLimit(1)
+                Spacer()
+                if vm.monthlyQuotaGB > 0 {
+                    let pct = Int(((vm.monthlyQuotaUsageRatio ?? 0) * 100.0).rounded())
+                    Text(vm.t("已用 \(pct)% · 总额 \(vm.monthlyQuotaGB) GB", "Used \(pct)% · \(vm.monthlyQuotaGB) GB"))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(vm.t("NC03 整机统计", "Router Total"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
 
             HStack(spacing: 8) {
-                metricBox(
-                    title: vm.t("1天用量 (今日)", "Today"),
-                    value: ByteFormatter.volumeString(vm.effectiveDayBytes),
-                    sub: vm.snapshot.routerDayUsedBytes != nil ? vm.t("NC03 整机", "Router Total") : vm.t("本机实时", "Device Live")
+                usageMetricBox(
+                    title: vm.t("今日已用", "Today"),
+                    value: ByteFormatter.volumeString(vm.effectiveDayBytes)
                 )
-                metricBox(
-                    title: vm.t("1个月总流量", "This Month"),
-                    value: ByteFormatter.volumeString(vm.effectiveMonthBytes),
-                    sub: vm.snapshot.routerMonthUsedBytes != nil ? vm.t("NC03 当月", "Router Monthly") : vm.t("累计账本", "Ledger")
-                )
-                metricBox(
-                    title: vm.t("本机实测吞吐", "This Device"),
-                    value: ByteFormatter.volumeString(vm.monthMacBytes),
-                    sub: vm.t("本机直采", "Local NIC")
+                usageMetricBox(
+                    title: vm.t("本月累计", "This Month"),
+                    value: ByteFormatter.volumeString(vm.effectiveMonthBytes)
                 )
             }
 
-            let maxDay = max(vm.monthGrid.map { Double($0.effectiveTotalBytes) }.max() ?? 1.0, 100 * 1024 * 1024.0)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4.5), count: 11), spacing: 4.5) {
-                ForEach(vm.monthGrid) { day in
-                    let ratio = min(1.0, Double(day.effectiveTotalBytes) / maxDay)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(
-                            day.isFuture
-                            ? Color.white.opacity(0.03)
-                            : (day.effectiveTotalBytes == 0
-                               ? Color.white.opacity(0.09)
-                               : Color.cyan.opacity(0.28 + 0.70 * ratio))
-                        )
-                        .frame(height: 13)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(
-                                    selectedDay?.id == day.id
-                                    ? Color.white
-                                    : (day.isFuture ? Color.white.opacity(0.06) : Color.white.opacity(day.effectiveTotalBytes > 0 ? 0.28 : 0.08)),
-                                    lineWidth: selectedDay?.id == day.id ? 1.2 : 0.5
-                                )
-                        )
-                        .onTapGesture {
-                            Haptics.tap()
-                            selectedDay = (selectedDay?.id == day.id) ? nil : day
-                        }
-                }
-            }
-
-            if let total = vm.snapshot.lifetimeTotalBytes, total > 0 {
-                let rx = vm.snapshot.lifetimeRxBytes ?? 0
-                let tx = vm.snapshot.lifetimeTxBytes ?? 0
-                let denom = max(1.0, Double(rx + tx))
-                let rxRatio = Double(rx) / denom
-                let rxPct = Int((rxRatio * 100.0).rounded())
-                let txPct = max(0, 100 - rxPct)
+            if vm.monthlyQuotaGB > 0 {
+                let ratio = vm.monthlyQuotaUsageRatio ?? 0
+                let (sColor, eColor): (Color, Color) = {
+                    if ratio >= 0.95 {
+                        let red = GlissePalette.destructive(isDark: isDark)
+                        return (red, red)
+                    } else if ratio >= 0.85 {
+                        let orange = GlissePalette.warning(isDark: isDark)
+                        return (orange, Color(red: 1.0, green: 0.74, blue: 0.16))
+                    } else {
+                        return (cyan, GlissePalette.fill(isDark: isDark))
+                    }
+                }()
 
                 VStack(alignment: .leading, spacing: 5) {
+                    GlisseIOSProgressBar(value: ratio, startColor: sColor, endColor: eColor)
+
                     HStack {
-                        Text("\(vm.t("生涯总吞吐", "Lifetime Traffic")) \(ByteFormatter.volumeString(total))")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("↓ \(rxPct)% / ↑ \(txPct)%")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    GeometryReader { geo in
-                        let w = max(1, geo.size.width)
-                        let rxW = max(6, w * CGFloat(rxRatio))
-                        HStack(spacing: 2.5) {
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [GlissePalette.cyan, GlissePalette.fill],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: min(w, rxW))
-                            Capsule()
-                                .fill(GlissePalette.indigo.opacity(0.9))
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .frame(height: 6)
-                }
-            }
-
-            if vm.fupSuspected {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.shield.fill")
-                        .foregroundStyle(.orange)
-                        .font(.system(size: 12))
-                    Text(vm.t("信号良好但持续满载速率受限，疑似触发运营商时段 QoS 软限流", "Strong signal with capped throughput; carrier FUP suspected"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.orange)
-                }
-            }
-        }
-        .glisseIOSCard()
-    }
-
-    // MARK: - Dual Latency & RF Cards
-    @ViewBuilder
-    private var latencyAndRFSection: some View {
-        if stackLatencyAndRadio {
-            VStack(spacing: 12) {
-                latencyCard
-                radioCard
-            }
-        } else {
-            HStack(alignment: .top, spacing: 10) {
-                latencyCard
-                radioCard
-            }
-        }
-    }
-
-    private var latencyCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label(vm.t("双跳延迟 & IP", "Latency & IP"), systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    Haptics.tap()
-                    maskIPs.toggle()
-                } label: {
-                    Image(systemName: maskIPs ? "eye.slash" : "eye")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-
-            pingRow(label: vm.t("内网网关", "Gateway LAN"), valueMs: vm.lanLatencyMs, thresholdGood: 8, thresholdWarn: 25)
-            pingRow(label: vm.t("5G 基站公网", "5G WAN Hop"), valueMs: vm.wanLatencyMs, thresholdGood: 45, thresholdWarn: 95)
-
-            Divider().opacity(0.35)
-
-            ipCopyRow(title: vm.t("本机 LAN", "Local LAN"), raw: vm.localIP, mask: false)
-            ipCopyRow(
-                title: vm.snapshot.isCGNAT ? vm.t("WAN (内网)", "CGNAT WAN") : "WAN IP",
-                raw: vm.snapshot.wanIP,
-                mask: maskIPs
-            )
-            ipCopyRow(
-                title: "\(vm.publicIP.flagEmoji) \(vm.t("公网出口", "Public Exit"))",
-                raw: vm.publicIP.displayIP,
-                mask: maskIPs
-            )
-            if !vm.publicIP.locationSummary.isEmpty {
-                Text(vm.publicIP.locationSummary)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glisseIOSCard(cornerRadius: 16, padding: 12)
-    }
-
-    private var radioCard: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label(vm.t("射频", "Radio"), systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                Spacer()
-                if let sinr = vm.snapshot.sinr {
-                    let sinrColor: Color = sinr >= 13 ? .green : (sinr >= 5 ? .cyan : (sinr >= 0 ? .orange : .red))
-                    Text(String(format: "SINR %.1fdB", sinr))
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(sinrColor.opacity(0.18), in: Capsule())
-                        .foregroundStyle(sinrColor)
-                } else {
-                    Text(vm.snapshot.networkTypeBadge)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.blue.opacity(0.18), in: Capsule())
-                        .foregroundStyle(.blue)
-                }
-            }
-
-            HStack(alignment: .center) {
-                Text(vm.t("信号强度", "Signal"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                let activeCount = vm.snapshot.isConnectedToNC03 ? max(0, min(4, vm.snapshot.signalLevel)) : 0
-                HStack(alignment: .bottom, spacing: 3) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(idx < activeCount ? Color(red: 0.14, green: 0.70, blue: 1.0) : Color.blue.opacity(0.18))
-                            .frame(width: 4.5, height: CGFloat(5.0 + Double(idx) * 2.7))
-                    }
-                }
-                .frame(height: 14, alignment: .bottom)
-            }
-
-            if let band = vm.snapshot.band {
-                let rfDetail = vm.snapshot.rsrp.map { "\(band) · \($0) dBm" } ?? band
-                kvRow(vm.t("驻留频段", "Band"), rfDetail)
-            } else if let rsrp = vm.snapshot.rsrp {
-                let rsrpText = vm.snapshot.rsrq.map { "\(rsrp)dBm / \(String(format: "%.0f", $0))dB" } ?? "\(rsrp) dBm"
-                kvRow("RSRP/Q", rsrpText)
-            } else {
-                kvRow(vm.t("运营商", "Carrier"), vm.snapshot.localizedOperatorName)
-            }
-
-            kvRow("Wi-Fi", vm.snapshot.activeWifiBandSummary)
-
-            Divider().opacity(0.35)
-
-            Button {
-                Haptics.tap()
-                showClientsSheet = true
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(vm.t("在线终端", "Devices"))
+                        Text(vm.t("月度套餐进度", "Monthly Allowance"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Text(vm.t("\(vm.effectiveClientCount) / 64 台", "\(vm.effectiveClientCount) / 64"))
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .lineLimit(1)
+                        Spacer()
+                        if ratio >= 1.0 {
+                            Text(vm.t("已超额", "Exceeded"))
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(GlissePalette.destructive(isDark: isDark))
+                        } else {
+                            let remGB = max(0, (1.0 - ratio) * Double(vm.monthlyQuotaGB))
+                            Text(vm.t(String(format: "剩余 %.1f GB", remGB), String(format: "%.1f GB left", remGB)))
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
-
-            ipCopyRow(title: "IPv6", raw: vm.snapshot.wanIPv6, mask: maskIPs)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glisseIOSCard(cornerRadius: 16, padding: 12)
+        .glisseIOSCard(cornerRadius: 18, padding: 14)
     }
 
-    // MARK: - Hardware Telemetry Bar
-    private var hardwareBarCard: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "cpu")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(GlissePalette.cyan)
-            let cpuStr = vm.snapshot.cpuUsagePercent.map { "\($0)%" } ?? "--%"
-            let procStr = vm.snapshot.processCount.map { "\($0)" } ?? "--"
-            let hwText = stackLatencyAndRadio
-                ? vm.t("CPU \(cpuStr) · 内存 \(vm.snapshot.ramUsageText)", "CPU \(cpuStr) · RAM \(vm.snapshot.ramUsageText)")
-                : vm.t("CPU \(cpuStr) · RAM \(vm.snapshot.ramUsageText) · 进程 \(procStr)", "CPU \(cpuStr) · RAM \(vm.snapshot.ramUsageText) · \(procStr) procs")
-            Text(hwText)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Spacer()
-            if vm.snapshot.carrierAggregationActive {
-                Text("CA")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(GlissePalette.cyan.opacity(0.18), in: Capsule())
-                    .foregroundStyle(GlissePalette.cyan)
-            }
-            if vm.snapshot.temperatureC != nil || vm.snapshot.batteryVoltageText != nil {
-                let hot = (vm.snapshot.temperatureC ?? 0) >= 45.0
-                let parts = [
-                    vm.snapshot.temperatureC.map { String(format: "%.0f°C", $0) },
-                    vm.snapshot.batteryVoltageText
-                ].compactMap { $0 }
-                HStack(spacing: 3) {
-                    Image(systemName: "thermometer.medium")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(parts.joined(separator: " · "))
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .lineLimit(1)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(hot ? .orange : .secondary)
-            }
-        }
-        .glisseIOSCard(cornerRadius: 14, padding: 10)
-    }
-
-    // MARK: - Quick Actions
-    private var quickActionRow: some View {
-        HStack(spacing: 8) {
-            GlisseIOSPillButton(vm.t("5G 锁频", "5G Band"), icon: "slider.horizontal.3", variant: .filled) {
-                onOpenControls?(.radio)
-            }
-            GlisseIOSPillButton(vm.t("脱敏晒图", "Share 2x"), icon: "camera.aperture", variant: .glass) {
-                if let img = vm.renderShowcaseImage() {
-                    shareImageItem = ShareImageWrapper(image: img)
-                }
-            }
-            GlisseIOSPillButton(vm.t("刷新", "Sync"), icon: "arrow.clockwise", variant: .glass) {
-                Task { await vm.forceRefreshNow() }
-            }
-        }
-    }
-
-    // MARK: - Helper Subviews
-    private func badgePill(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.18), in: Capsule())
-            .foregroundStyle(tint)
-    }
-
-    private func metricBox(title: String, value: String, sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2.5) {
+    private func usageMetricBox(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 10))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(sub)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary.opacity(0.8))
-                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(9)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(GlissePalette.subtleSurface(isDark: isDark), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.55)
+                .strokeBorder(GlissePalette.subtleBorder(isDark: isDark), lineWidth: 0.6)
         )
     }
 
-    private func pingRow(label: String, valueMs: Double?, thresholdGood: Double, thresholdWarn: Double) -> some View {
-        let color: Color = {
-            guard let v = valueMs else { return .secondary }
-            if v <= thresholdGood { return .green }
-            if v <= thresholdWarn { return .orange }
-            return .red
-        }()
-        return HStack {
-            Text(label)
-                .font(.system(size: 10.5))
+    // MARK: - Offline Standby Card
+    private var offlineStandbyZone: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 30, weight: .light))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer()
-            HStack(spacing: 4) {
-                Circle().fill(color).frame(width: 6, height: 6)
-                Text(valueMs.map { String(format: "%.1f ms", $0) } ?? "-- ms")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                .padding(.top, 4)
+
+            Text(vm.t("未检测到 NC03 随身 Wi-Fi", "NC03 Not Detected"))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .multilineTextAlignment(.center)
+
+            Text(vm.t(
+                "已进入 0% CPU 零功耗休眠\n连入 NC03 热点后自动唤醒",
+                "Sleeping at 0% CPU.\nJoin NC03 hotspot to wake automatically."
+            ))
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8)
+
+            GlisseIOSPillButton(vm.t("立即重连", "Reconnect Now"), icon: "arrow.clockwise", variant: .filled) {
+                Task { await vm.forceRefreshNow() }
             }
+            .padding(.top, 2)
         }
+        .frame(maxWidth: .infinity)
+        .glisseIOSCard(cornerRadius: 18, padding: 18)
     }
 
-    private func ipCopyRow(title: String, raw: String, mask: Bool) -> some View {
-        let isProbing = (raw == "探测中..." || raw == "Probing...")
-        let shown = (mask && raw != "-" && !isProbing) ? ByteFormatter.maskedIP(raw) : raw
-        return Button {
-            guard raw != "-" else { return }
-            Haptics.tap()
-            UIPasteboard.general.string = raw
-            vm.showToast(vm.t("已复制 \(title): \(raw)", "Copied \(title): \(raw)"))
-        } label: {
-            HStack {
-                Text(title)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                Text(shown)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+    // MARK: - Quick Action Bar
+    private var quickActionRow: some View {
+        HStack(spacing: 10) {
+            GlisseIOSPillButton(vm.t("频段与控制", "Controls"), icon: "slider.horizontal.3", variant: .filled) {
+                onOpenControls?(.cellular)
             }
-        }
-        .buttonStyle(.plain)
-    }
+            .frame(maxWidth: .infinity)
 
-    private func kvRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer()
-            Text(v)
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            GlisseIOSPillButton(
+                vm.isRedialing ? vm.t("重拨中...", "Redialing") : vm.t("一键换 IP", "New IP"),
+                icon: "arrow.triangle.2.circlepath",
+                variant: .glass,
+                isLoading: vm.isRedialing
+            ) {
+                Task { await vm.redialForNewIP() }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -715,62 +641,132 @@ public struct IOSFlexTopHUDView: View {
     @ObservedObject var vm: IOSDashboardViewModel
     @ObservedObject var hinge: DuoHingeMonitor
 
+    @Environment(\.colorScheme) private var colorScheme
+    private var isDark: Bool { colorScheme == .dark }
+
+    public init(vm: IOSDashboardViewModel, hinge: DuoHingeMonitor) {
+        self.vm = vm
+        self.hinge = hinge
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(vm.snapshot.isConnectedToNC03 ? Color.green : Color.orange)
-                        .frame(width: 9, height: 9)
-                    Text("\(vm.snapshot.productName) · \(vm.snapshot.cellularModeTag)")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                    if let band = vm.snapshot.band {
-                        Text(band)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(GlissePalette.cyan)
-                            .glisseInteractiveSurface(in: Capsule(), tint: GlissePalette.cyan)
-                    }
+        let cyan = GlissePalette.cyan(isDark: isDark)
+        let mint = GlissePalette.mint(isDark: isDark)
+        let onGreen = GlissePalette.onGreen(isDark: isDark)
+        let warning = GlissePalette.warning(isDark: isDark)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(vm.snapshot.isConnectedToNC03 ? (vm.snapshot.isLoggedIn ? onGreen : warning) : .secondary)
+                    .frame(width: 9, height: 9)
+
+                let title = (vm.snapshot.isConnectedToNC03 && vm.snapshot.operatorName != "-")
+                    ? vm.snapshot.localizedOperatorName
+                    : vm.snapshot.productName
+                Text(title)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+
+                if vm.snapshot.isConnectedToNC03 {
+                    let cellularTag = vm.snapshot.band.map { "\(vm.snapshot.cellularModeTag) · \($0)" } ?? vm.snapshot.cellularModeTag
+                    Text(cellularTag)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(cyan)
+                        .glisseInteractiveSurface(in: Capsule(), tint: cyan)
                 }
-                Spacer()
+
+                Spacer(minLength: 4)
+
                 Text(hinge.localizedPostureLabel(vm.t))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.mint)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .glisseInteractiveSurface(in: Capsule(), tint: .mint)
-                Text(vm.snapshot.batteryPercent.map { "🔋 \($0)%" } ?? "🔋 --%")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-            }
+                    .foregroundStyle(mint)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .glisseInteractiveSurface(in: Capsule(), tint: mint)
 
-            HStack(alignment: .bottom, spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.t("↓ 整机实时下行", "↓ Router Download"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text(ByteFormatter.speedString(vm.currentDownloadBps))
-                        .font(.system(size: 36, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(vm.t("↑ 实时上行", "↑ Upload"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text(ByteFormatter.speedString(vm.currentUploadBps))
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.cyan)
+                let pct = vm.snapshot.batteryPercent
+                let batIcon: String = {
+                    if vm.snapshot.isCharging { return "battery.100.bolt" }
+                    if (pct ?? 100) <= 15 { return "battery.25" }
+                    return "battery.75"
+                }()
+                let batTint: Color = vm.snapshot.isCharging
+                    ? onGreen
+                    : ((pct ?? 100) <= 15 ? GlissePalette.destructive(isDark: isDark) : cyan)
+
+                HStack(spacing: 3.5) {
+                    Image(systemName: batIcon)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(batTint)
+                    Text(pct.map { "\($0)%" } ?? "--%")
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                 }
             }
 
-            HStack(spacing: 10) {
-                flexStatChip(vm.t("今日流量", "Today"), ByteFormatter.volumeString(vm.effectiveDayBytes))
-                flexStatChip(vm.t("本月总计", "Month"), ByteFormatter.volumeString(vm.effectiveMonthBytes))
-                flexStatChip("SINR", vm.snapshot.sinr.map { String(format: "%.1f dB", $0) } ?? "--")
-                flexStatChip(vm.t("基站延迟", "5G Ping"), vm.wanLatencyMs.map { String(format: "%.0f ms", $0) } ?? "--")
+            if vm.snapshot.isConnectedToNC03 {
+                HStack(alignment: .bottom, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(cyan)
+                            Text(vm.t("实时下行", "Download"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(ByteFormatter.speedString(vm.currentDownloadBps))
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.primary)
+                            .contentTransition(.numericText())
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(GlissePalette.indigo(isDark: isDark))
+                            Text(vm.t("实时上行", "Upload"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(ByteFormatter.speedString(vm.currentUploadBps))
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(cyan)
+                            .contentTransition(.numericText())
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    flexStatChip(vm.t("今日已用", "Today"), ByteFormatter.volumeString(vm.effectiveDayBytes))
+                    flexStatChip(vm.t("本月累计", "Month"), ByteFormatter.volumeString(vm.effectiveMonthBytes))
+                    flexStatChip("SINR", vm.snapshot.sinr.map { String(format: "%.1f dB", $0) } ?? "--")
+                    flexStatChip(vm.t("5G 基站", "5G Ping"), vm.wanLatencyMs.map { String(format: "%.0f ms", $0) } ?? "--")
+                }
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 24, weight: .light))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vm.t("未检测到 NC03 随身 Wi-Fi", "NC03 Not Detected"))
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                        Text(vm.t("连入 NC03 热点后自动唤醒", "Join NC03 hotspot to wake automatically"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    GlisseIOSPillButton(vm.t("重连", "Sync"), icon: "arrow.clockwise", variant: .filled) {
+                        Task { await vm.forceRefreshNow() }
+                    }
+                }
+                .padding(.vertical, 8)
             }
         }
         .glisseIOSCard(cornerRadius: 20, padding: 16)
@@ -788,6 +784,10 @@ public struct IOSFlexTopHUDView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(GlissePalette.subtleSurface(isDark: isDark), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(GlissePalette.subtleBorder(isDark: isDark), lineWidth: 0.55)
+        )
     }
 }

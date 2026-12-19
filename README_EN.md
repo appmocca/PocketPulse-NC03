@@ -1,17 +1,15 @@
 <div align="center">
   <br>
-  <a href="https://github.com/appleoner/PocketPulse-NC03"><img src="./docs/AppIcon.png" alt="PocketPulse App Icon" width="144"></a>
+  <a href="https://github.com/appmocca/PocketPulse-NC03"><img src="./docs/AppIcon.png" alt="PocketPulse App Icon" width="136"></a>
   <br>
   <h1>PocketPulse-NC03</h1>
-  <p>A native macOS menu bar &amp; iOS / iPhone Duo telemetry monitor and hidden hardware control center for the <strong>HYBRID Wi-Fi 5G NC03</strong> pocket router (Glisse Liquid Glass UI · Proxy/TUN-bypass ready)</p>
-  <p>Built for <strong>macOS 14+</strong>, <strong>iOS 17+ / iOS 27.1+ (iPhone Duo foldable)</strong>, and <strong>NC03_8.00.46</strong> firmware over both USB-C direct ECM and Wi-Fi.</p>
-  <p><a href="./README.md">简体中文</a> · <strong>English Documentation</strong> · <a href="https://github.com/appleoner/PocketPulse-NC03/releases/latest">Download DMG / IPA</a> · <a href="https://github.com/appleoner/PocketPulse-NC03/issues">Open an Issue</a> · <a href="https://github.com/appleoner/PocketPulse-NC03/pulls">Submit a PR / MR</a></p>
+  <p>Minimalist native macOS menu bar &amp; iOS (with iPhone Duo foldable support) monitor and hidden hardware control center for the <strong>HYBRID Wi-Fi 5G NC03</strong> pocket router</p>
+  <p>Built on a strict <strong>Less is More</strong> philosophy · System-adaptive <strong>Liquid Glass</strong> · Physical-NIC TUN bypass · Zero-idle-CPU standby</p>
+  <p><a href="./README.md">简体中文</a> · <strong>English Documentation</strong> · <a href="https://github.com/appmocca/PocketPulse-NC03/releases/latest">Download DMG / IPA</a> · <a href="https://github.com/appmocca/PocketPulse-NC03/issues">Open an Issue</a> · <a href="https://github.com/appmocca/PocketPulse-NC03/pulls">Submit a PR</a></p>
   <p>
-    <a href="https://github.com/appleoner/PocketPulse-NC03"><img alt="Version" src="https://img.shields.io/badge/Version-v1.7.0-0EA5E9?style=flat-square"></a>
-    <a href="https://github.com/appleoner/PocketPulse-NC03"><img alt="Platform" src="https://img.shields.io/badge/macOS-14%2B%20%7C%20iOS%20%26%20iPhone%20Duo-111827?style=flat-square&logo=apple"></a>
-    <a href="https://github.com/appleoner/PocketPulse-NC03"><img alt="Swift" src="https://img.shields.io/badge/Swift-6%20%2F%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white"></a>
-    <a href="https://github.com/appleoner/PocketPulse-NC03/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/appleoner/PocketPulse-NC03?style=flat-square&color=F59E0B&label=Stars"></a>
-    <a href="https://github.com/appleoner/PocketPulse-NC03/issues"><img alt="GitHub Issues" src="https://img.shields.io/github/issues/appleoner/PocketPulse-NC03?style=flat-square&color=10B981&label=Issues"></a>
+    <a href="https://github.com/appmocca/PocketPulse-NC03"><img alt="Version" src="https://img.shields.io/badge/Version-v2.0.0-0EA5E9?style=flat-square"></a>
+    <a href="https://github.com/appmocca/PocketPulse-NC03"><img alt="Platform" src="https://img.shields.io/badge/macOS-14%2B%20%7C%20iOS%2017%2B%20%26%20iPhone%20Duo-111827?style=flat-square&logo=apple"></a>
+    <a href="https://github.com/appmocca/PocketPulse-NC03"><img alt="Swift" src="https://img.shields.io/badge/Swift-6%20%2F%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white"></a>
     <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-MIT-blue?style=flat-square"></a>
   </p>
 </div>
@@ -19,141 +17,151 @@
 ---
 
 > [!TIP]
-> **Coexists with Shadowrocket / Clash / Surge**: PocketPulse implements a low-level Darwin BSD Socket HTTP/1.1 transport bound via `IP_BOUND_IF` to your `192.168.0.x` physical/USB interface with `Connection: close`. **You never need to turn off your VPN / TUN proxy** to manage `192.168.0.1`, and single-threaded GoAhead `HTTP 408` stalls are eliminated.
+> **Coexists with Shadowrocket / Clash / Surge**: Admin requests, second-hop 5G WAN latency checks, and public exit IP probes all run over Darwin BSD sockets bound via `IP_BOUND_IF` to your `192.168.0.x` physical/USB interface (with `SO_NOSIGPIPE` and `Connection: close`). **Leave your VPN / TUN proxy on** — `192.168.0.1` connects directly without `HTTP 408` stalls or disconnect crashes.
 
 > [!NOTE]
-> **USB-C Stability on macOS 26 / 27**: When connecting over USB-C (`AppleUserECM`), use a **USB 3.0 (5 Gbps)** data cable. Some USB 2.0 charging-only/low-quality cables suffer RX stalls after ~1–20s under macOS 27 DriverKit `AppleUserECM`.
+> **USB-C Stability on macOS 26 / 27**: Use a full-featured **USB 3.0 (5 Gbps)** data cable when connecting over USB-C (`AppleUserECM`) to avoid RX stalls seen on some USB 2.0 cables under macOS 27.
 
-## Overview
+## What's New in v2.0.0: Less is More
 
-**PocketPulse-NC03** brings deep cellular diagnostics, whole-router throughput telemetry, and hidden hardware controls for the **HYBRID Wi-Fi 5G NC03** directly to your macOS menu bar in pure Swift 6 / SwiftUI:
+Version 2.0 is a ground-up simplification built for quiet, zero-clutter everyday use:
 
-- **Unlock Hidden 5G/4G Band Locking & 3-Way Network Mode**: Unlocks the `mnet_band_lock_list` hidden by the stock WebUI (`N1 / N28 / N41 / N77 / N78 / N79` + LTE bands) and exposes the hidden **`5G Only` / `Auto (5G/4G)` / `4G Only`** preference switch so your router stops dropping back to LTE unnecessarily.
-- **Active Optimal Band Scanner**: Automatically picks candidate bands for your SIM carrier (e.g., `N28 / N41 / N79`), temporarily locks and probes settled 3GPP `RSRP` & `SINR` metrics for each band, ranks the strongest band with one-click lock, and always restores your prior lock on completion or cancellation.
-- **Whole-Router Live Speed & Rollover-Safe Ledger**: Tracks both your Mac NIC counters and the router's device-wide `statistics_rx_bytes` / `statistics_tx_bytes` counters (compensated for NC03's ~4.8s flush cadence to eliminate `2.5x` aliasing spikes), so speed tests run on Wi-Fi-connected phones also appear on your Mac dashboard. Includes midnight clock-skew protection and a 31-day usage heatmap.
-- **Hardware Sensors & Safe Wi-Fi Recovery**: Live monitoring for CPU load, RAM usage, process count, battery temperature, battery voltage, capacity, Carrier Aggregation (`CA`), TX power, USB 3.0/2.0 tethering, IP passthrough (bridge mode), one-click cellular redial, and multi-step **5GHz Wi-Fi AP recovery** (if ECO mode ever shuts off Wi-Fi broadcast).
-- **Glisse Liquid Glass UI & Bilingual Support**: Adaptive 3-density menu bar renderer, live **English / 简体中文 / System** language switch in Settings, focus-loss auto-dismiss popover, click-to-copy masked IPs, searchable raw MGDB probe inspector, and 2x redacted showcase card exporter.
+- **Ruthlessly Slimmed UI & Codebase**:
+  - 3-zone Bento dashboard (Header + Combined Speed Waveform & Link Card + Clean Today/Month Usage Card) with a **3-button dock** (`Controls` / `New IP` / `Settings`);
+  - Hardware Control Center reduced from 4 tabs to **2 high-value tabs** (`Cellular & Bands` / `Link & Power`), with firmware/WAN/masked ICCID/IMEI tucked into a collapsed disclosure group;
+  - **Zero Unicode emojis** (crisp SF Symbols everywhere) and a single system-adaptive macOS/iOS Light & Dark **Liquid Glass** design system;
+  - Pure macOS menu bar app (`LSUIElement = YES`, quiet launch, optional popover pin). Demo fake waveforms, multi-theme skins, 31-day heatmap, showcase card exporter, and always-on probe tabs are gone — raw MGDB diagnostics live under **Option (⌥) + Right-Click** on macOS and **Settings → Developer Diagnostics** on iOS.
+- **Zero-Idle-CPU Standby**:
+  - `NWPathMonitor` immediately kills timers, network polling, and redraws when off the `192.168.0.x` subnet or after 3 consecutive non-NC03 responses;
+  - Dirty-checked `StatusBarRenderSignature` bitmap cache, narrower `38pt / 52pt` `OFF` offline glyph, and optional **Auto-hide menu bar icon when offline**.
+- **Quiet Automations (Zero Visual Noise)**:
+  - **Thermal, Low-Battery & Quota Alerts** (`NotificationGuardian`): native notifications with hysteresis (`≥48°C / ≤43°C`, `≤15% / ≥25%`, monthly quota `85% / 95%` deduped per month);
+  - **Auto Safe-Charge on USB-C**: automatically enables battery safe-charge once per plugged-in USB-C session;
+  - **Native Launch at Login** on macOS via `SMAppService.mainApp`.
+- **Reliability & Security Fixes**:
+  - `SO_NOSIGPIPE` crash prevention, real proxy-bypassed 2nd-hop cellular latency & exit IP, accurate RFC 1918 `172.16.0.0/12` CGNAT check, 32-bit NIC counter wraparound guard, non-reentrant polling lock, and atomic `0600` credential storage with `clearPassword()`.
+- **Full Hidden Hardware Control**:
+  - Unlocks hidden **`mnet_band_lock_list` 5G NR / 4G LTE band locking** and **`5G Only` / `Auto` / `4G Only`** RAT preference;
+  - **Optimal Band Scanner**: sequentially probes carrier candidate bands (`N28 / N41 / N79`, etc.), ranks them by settled `RSRP / SINR`, offers one-click locking, and restores your prior lock on completion or cancel;
+  - **ECO 5GHz Wi-Fi Rescue** (no factory reset), **Surge side-router DHCP & IPv6 toggles**, IP passthrough bridge mode, one-click redial for new IP, and remote reboot/power-off.
+- **Shared Core + `iPhone Duo` Foldable Support**:
+  - macOS and iOS share the exact same `Sources/PocketPulse/Core` and `Models` layer; iOS retains full `UIHingeInteraction` cover / flex desk HUD / unfolded dual-pane support.
 
 ---
 
-## Screenshots
+## Screenshots (v2.0.0 · 2x Retina)
 
-### Dashboard & Hidden 5G Band Lock / Scanner
+### Dashboard: Dark / Light Adaptive · Alerts · Zero-CPU Standby
 
 <div align="center">
   <table>
     <tr>
       <td align="center" width="50%">
-        <img src="./docs/en_dashboard.png" alt="PocketPulse Dashboard (English)" width="340">
-        <br><sub><b>Live Dashboard: Whole-Router Waveform · Monthly Heatmap · Dual-Hop Ping · RF & CPU/Battery</b></sub>
+        <img src="./docs/zh_dashboard.png" alt="Dark Mode Dashboard" width="340">
+        <br><sub><b>Dark Mode: Whole-Router Waveform · Dual-Hop Ping · Quota Progress</b></sub>
       </td>
       <td align="center" width="50%">
-        <img src="./docs/en_control_radio.png" alt="5G Band Lock & Scanner (English)" width="420">
-        <br><sub><b>Hardware Control Center: Hidden 5G/4G Band Lock · Optimal Band Scanner · 3-Way RAT Mode</b></sub>
+        <img src="./docs/zh_dashboard_light.png" alt="Light Mode Dashboard" width="340">
+        <br><sub><b>Light Mode: System-Adaptive Porcelain Liquid Glass</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <img src="./docs/zh_thermal_warning.png" alt="Thermal & Quota Alert State" width="340">
+        <br><sub><b>Progressive Disclosure: 48°C Alert Pill · 14% Battery · 92% Quota</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="./docs/zh_offline_standby.png" alt="Offline Zero-CPU Standby" width="340">
+        <br><sub><b>Offline Standby: NWPathMonitor · 0% CPU Sleep</b></sub>
       </td>
     </tr>
   </table>
 </div>
 
-### Hardware Control Center & Settings Overview
+### 2-Tab Control Center · Settings · English UI
 
 <div align="center">
   <table>
     <tr>
       <td align="center" width="50%">
-        <img src="./docs/en_control_power.png" alt="Power & Screen Controls (English)" width="400">
-        <br><sub><b>Power & Screen: Battery Safe-Charge · Auto Power-On · ECO / Idle Sleep / LCD Timeout</b></sub>
+        <img src="./docs/zh_control_cellular.png" alt="Cellular & Bands Tab" width="420">
+        <br><sub><b>Tab 1 Cellular & Bands: Hidden 5G/4G Lock & Signal Ranking</b></sub>
       </td>
       <td align="center" width="50%">
-        <img src="./docs/en_control_link.png" alt="Wi-Fi, USB & Bridge Controls (English)" width="400">
-        <br><sub><b>Wi-Fi / USB / Bridge: TX Power · One-Click Wi-Fi Rescue · USB 3.0 · IP Passthrough</b></sub>
+        <img src="./docs/zh_control_link_power.png" alt="Link & Power Tab" width="420">
+        <br><sub><b>Tab 2 Link & Power: Safe-Charge · Wi-Fi Rescue · DHCP/IPv6</b></sub>
       </td>
     </tr>
     <tr>
       <td align="center" width="50%">
-        <img src="./docs/en_control_system.png" alt="Hardware Telemetry & Redial (English)" width="400">
-        <br><sub><b>System & Redial: CPU / RAM / Temp / Voltage / CA · 1-Click IP Redial · Device Fingerprint</b></sub>
+        <img src="./docs/zh_settings.png" alt="Settings Sheet" width="380">
+        <br><sub><b>Settings: Launch at Login · Auto-Hide · Safe-Charge · Alerts</b></sub>
       </td>
       <td align="center" width="50%">
-        <img src="./docs/en_settings.png" alt="PocketPulse Settings (English)" width="380">
-        <br><sub><b>Settings: Live English / Chinese Switch · Menu Bar Density · Local 0600 Credential Storage</b></sub>
+        <img src="./docs/en_dashboard.png" alt="English Dashboard" width="340">
+        <br><sub><b>Full English & Chinese Localization</b></sub>
       </td>
     </tr>
   </table>
 </div>
 
-### iOS &amp; iPhone Duo App (Hinge-Aware Dual-Pane Command Center)
+### Menu Bar Density Matrix (Dark & Light)
 
 <div align="center">
-  <table>
-    <tr>
-      <td align="center" width="38%">
-        <img src="./docs/ios_compact.png" alt="PocketPulse iOS Compact" width="240">
-        <br><sub><b>Standard iPhone / Duo Cover: Liquid Glass Tab Bar · Pull-to-Refresh</b></sub>
-      </td>
-      <td align="center" width="62%">
-        <img src="./docs/ios_duo_unfolded_en.png" alt="PocketPulse iPhone Duo Unfolded" width="440">
-        <br><sub><b>iPhone Duo Unfolded / Wide Screen: Side-by-side Live Telemetry &amp; 5G Controls · Flex Stand HUD via <code>UIHingeInteraction</code></b></sub>
-      </td>
-    </tr>
-  </table>
+  <img src="./docs/menubar_densities.png" alt="Menu Bar Density Matrix" width="680">
+  <br><sub><b>48pt Ultra Compact · 82pt Standard Dual · 108pt Full Sparkline · 38pt/52pt Offline OFF</b></sub>
 </div>
 
 ---
 
 ## Quick Start
 
-### macOS: Pre-Built DMG Download (Recommended · No Xcode Required)
-
-> Universal Binary (**Apple Silicon + Intel**) `.dmg` releases are published directly on GitHub — zero local compilation required:
-
-1. Download **`PocketPulse-NC03-v1.7.0.dmg`** from **[GitHub Releases](https://github.com/appleoner/PocketPulse-NC03/releases/latest)**.
-2. Open the `.dmg` and drag **`PocketPulse.app`** into **`Applications`**.
-3. Because this open-source build uses ad-hoc signing without paid Apple notarization, if macOS Gatekeeper warns on first launch, run this one-liner in Terminal:
-   ```bash
-   xattr -cr /Applications/PocketPulse.app
-   ```
-4. Open PocketPulse, click **Settings**, and enter your `192.168.0.1` router password.
-
-### iOS &amp; iPhone Duo: Sideload / Self-Sign IPA
-
-> Unsigned `arm64` `.ipa` packages (**`PocketPulse-NC03-iOS-v1.7.0.ipa`**) are published alongside the macOS DMG in **[GitHub Releases](https://github.com/appleoner/PocketPulse-NC03/releases/latest)** — including native **`UIHingeInteraction`** posture adaptation for **iPhone Duo** (Cover TabView / Half-Open Flex Desk HUD / Unfolded Dual-Pane Command Center) and Darwin `IP_BOUND_IF` VPN/TUN bypass:
-
-- **Sideload &amp; Self-Sign**: Download `PocketPulse-NC03-iOS-v1.7.0.ipa` and sign/install it with **AltStore, SideStore, Sideloadly, Feather, ESign, or TrollStore**.
-- **Build from Source in Xcode**: Open `ios/PocketPulseIOS.xcodeproj`, select your signing team, and run directly on your iPhone, or run `./scripts/build_ipa.sh` to generate a fresh unsigned `.ipa`.
-
-### macOS: Build from Source (For Developers)
-
-- **Requirements**: macOS 14.0 Sonoma or newer (macOS 26+ recommended for native Liquid Glass) · Xcode Command Line Tools (`swift` & `iconutil`) · HYBRID Wi-Fi 5G NC03 (`NC03_8.00.46`)
+### macOS (Build & Run Universal v2.0.0)
 
 ```bash
-git clone https://github.com/appleoner/PocketPulse-NC03.git
+git clone https://github.com/appmocca/PocketPulse-NC03.git
 cd PocketPulse-NC03
 chmod +x scripts/build_and_run.sh scripts/build_dmg.sh
 
-NC03_PASSWORD='your_router_admin_password' ./scripts/build_and_run.sh
+# Build Universal (arm64 + x86_64) Release bundle and launch
+./scripts/build_and_run.sh
 
-# Optional: build a Universal .dmg installer in dist/
+# Run unit tests & snapshot suite
+swift test
+
+# Optional: package Universal .dmg
 ./scripts/build_dmg.sh
 ```
 
-> Your admin password is stored locally with `0600` file permissions at `~/Library/Application Support/PocketPulse/.nc03_auth_token`. You can also omit `NC03_PASSWORD` and enter it later via the in-app Settings sheet.
+> On first launch without a saved password, the popover opens so you can enter your `192.168.0.1` admin password (saved locally with `0600` permissions at `~/Library/Application Support/PocketPulse/.nc03_auth_token`). Subsequent launches stay quietly in the menu bar.
+
+### iOS & iPhone Duo
+
+```bash
+# Regenerate Xcode project for direct device / wireless installation
+cd ios && xcodegen generate && open PocketPulseIOS.xcodeproj
+
+# Or build an unsigned arm64 .ipa for AltStore / SideStore / Feather / Sideloadly
+cd .. && ./scripts/build_ipa.sh
+```
 
 ---
 
-## Contributing (Issues & PRs / MRs Welcome!)
+## FAQ
 
-**PocketPulse-NC03 is open source under the MIT License. I currently develop and maintain this project solo — Issues, feature ideas, bug reports, and Pull Requests / Merge Requests are always welcome!**
+### Why is there no SMS inbox feature?
+Hardware and firmware inspection of the Japanese WiMAX channel **HYBRID Wi-Fi 5G NC03 (`NC03_8.00.46`)** confirms that `<sms>` is omitted from `config.xml`, no GoAhead/MGDB SMS endpoints exist, and USB enumerates strictly as `CDC-ECM` (no ADB or AT serial port). SMS cannot be read or sent from software without custom firmware.
 
-- **Open an Issue**: Found a UI glitch, proxy edge case, firmware quirk, or want support for another MeiG / Qualcomm-based 5G MiFi router? Please open an **[Issue](https://github.com/appleoner/PocketPulse-NC03/issues)** with your firmware version and sanitized fields from the built-in **Raw MGDB Inspector**.
-- **Submit a Pull Request / Merge Request (PR / MR)**:
-  1. Fork this repository and create a feature/fix branch from `main` (e.g. `feat/adapter-xxx` or `fix/ui-xxx`).
-  2. Verify the release build locally via `./scripts/build_and_run.sh`.
-  3. Open a **[Pull Request](https://github.com/appleoner/PocketPulse-NC03/pulls)** describing what changed and how it was tested — I review incoming PRs personally and gladly merge code improvements, localization refinements, UI polish, and new device adapters!
+### Where did the raw MGDB Probe Inspector go?
+To keep the main interface uncluttered, raw MGDB diagnostics are tucked away behind:
+- **macOS**: Hold **`Option (⌥)` and right-click the menu bar icon** → *Copy MGDB Diagnostics*.
+- **iOS**: *Settings → Developer Diagnostics → Copy Raw MGDB Diagnostics*.
+
+### Wi-Fi disappeared after enabling ECO mode — how do I recover?
+Connect via USB-C and tap **Controls → Link & Power → Force Enable Wi-Fi** to restore the 5GHz AP without a factory reset.
 
 ---
 
-## Disclaimer & License
+## License
 
-- This project interacts strictly with your local router's HTTP management endpoints (`192.168.0.1`). Use RF band locking, bridge mode, and cellular redial responsibly on networks you own or administer.
-- Licensed under the [MIT License](./LICENSE).
+MIT License — see [LICENSE](./LICENSE). Issues and PRs are welcome.

@@ -1,11 +1,17 @@
 import Foundation
-import SwiftUI
 
 public struct SpeedSample: Identifiable, Sendable {
-    public let id = UUID()
+    public let id: Int
     public let timestamp: Date
     public let downloadBps: Double
     public let uploadBps: Double
+
+    public init(id: Int = 0, timestamp: Date, downloadBps: Double, uploadBps: Double) {
+        self.id = id
+        self.timestamp = timestamp
+        self.downloadBps = downloadBps
+        self.uploadBps = uploadBps
+    }
 }
 
 public struct ConnectedClient: Identifiable, Codable, Sendable, Equatable {
@@ -74,22 +80,6 @@ public struct BandScanResult: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct ESIMProfileEntry: Identifiable, Sendable, Equatable {
-    public let id: Int
-    public let iccid: String
-    public let name: String
-    public let isActive: Bool
-    public let raw: String
-
-    public init(id: Int, iccid: String, name: String, isActive: Bool, raw: String) {
-        self.id = id
-        self.iccid = iccid
-        self.name = name
-        self.isActive = isActive
-        self.raw = raw
-    }
-}
-
 public enum PhysicalLinkMedium: String, Sendable {
     case wifi7_6GHz = "Wi-Fi 7 · 6GHz"
     case wifi_5GHz  = "Wi-Fi · 5GHz"
@@ -124,30 +114,6 @@ public enum MenuBarDensityMode: String, CaseIterable, Identifiable {
         case .ultraCompact: return L10n.t("超窄紧凑 (48pt)", "Ultra Compact (48pt)")
         case .compact:      return L10n.t("标准双行 (82pt)", "Standard Dual (82pt)")
         case .full:         return L10n.t("波形全开 (108pt)", "Full Sparkline (108pt)")
-        }
-    }
-}
-
-public enum AppTheme: String, CaseIterable, Identifiable, Sendable {
-    case liquidGlass = "liquidGlass"
-    case titaniumAmber = "titaniumAmber"
-    case daylightPorcelain = "daylightPorcelain"
-
-    public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .liquidGlass:       return L10n.t("液态玻璃", "Liquid Glass")
-        case .titaniumAmber:     return L10n.t("钛金琥珀", "Titanium")
-        case .daylightPorcelain: return L10n.t("极昼白瓷", "Porcelain")
-        }
-    }
-
-    public var preferredColorScheme: ColorScheme? {
-        switch self {
-        case .liquidGlass:       return nil
-        case .titaniumAmber:     return .dark
-        case .daylightPorcelain: return .light
         }
     }
 }
@@ -208,12 +174,6 @@ public struct NC03Snapshot: Sendable {
     public var lifetimeRxBytes: UInt64? = nil
     public var lifetimeTxBytes: UInt64? = nil
 
-    // Hardware Performance (/action/get_device_state)
-    public var cpuUsagePercent: Int? = nil
-    public var totalRamBytes: UInt64? = nil
-    public var usedRamBytes: UInt64? = nil
-    public var processCount: Int? = nil
-
     // 5G/4G Band Lock & Network Mode
     public var acqOrderOptions: [String] = ["auto", "4g only"]
     public var availableLTEBands: [String] = []
@@ -226,17 +186,12 @@ public struct NC03Snapshot: Sendable {
     public var powerSavingMode: String = "normal"
     public var autoSleepSwitch: String = "disable"
     public var autoSleepTimer: String = "0"
-    public var lcdTurnOffSeconds: String = "30"
     public var acAutoStartEnabled: Bool = false
-    public var fastBootEnabled: Bool = false
 
     // Wi-Fi Advanced / USB / Bridge / Dialup
     public var wifiTxPowerLevel: String = "20"
     public var wifiTotalSwitchEnabled: Bool = true
-    public var wifiApIsolate: String = "non_isolate"
-    public var wifiPrivacySwitch: String = "disable"
     public var usbTetheringEnabled: Bool = true
-    public var usbSpeedType: String = "3.0"
     public var ipPassthroughLanType: String = "USB/Cradle"
     public var dhcpServerEnabled: Bool = true
     public var dhcpPoolSummary: String = ""
@@ -268,8 +223,6 @@ public struct NC03Snapshot: Sendable {
     public var deviceMAC: String = ""
     public var simMSISDN: String = ""
     public var esimEID: String = ""
-    public var esimDefaultIndex: String = ""
-    public var esimProfiles: [ESIMProfileEntry] = []
 
     public var rawMGDBPreview: [String: String] = [:]
     public var diagnosticStatus: String = "等待首次轮询..."
@@ -351,18 +304,6 @@ public struct NC03Snapshot: Sendable {
         }
     }
 
-    public var ramUsageRatio: Double {
-        guard let used = usedRamBytes, let total = totalRamBytes, total > 0 else { return 0 }
-        return min(1.0, max(0.0, Double(used) / Double(total)))
-    }
-
-    public var ramUsageText: String {
-        guard let used = usedRamBytes, let total = totalRamBytes, total > 0 else { return "--" }
-        let usedMB = Int((Double(used) / (1024.0 * 1024.0)).rounded())
-        let totalMB = Int((Double(total) / (1024.0 * 1024.0)).rounded())
-        return "\(usedMB)/\(totalMB)M"
-    }
-
     public var shouldShowSTPA: Bool {
         !isChineseCarrierSIM && uqState.lowercased() == "yes"
     }
@@ -423,15 +364,18 @@ public struct NC03Snapshot: Sendable {
         return isConnectedToNC03 ? 1 : 0
     }
 
-    public var isCGNAT: Bool {
-        if wanIP.hasPrefix("10.") || wanIP.hasPrefix("172.") || wanIP.hasPrefix("192.168.") {
-            return true
-        }
-        let parts = wanIP.split(separator: ".").compactMap { Int($0) }
-        if parts.count == 4, parts[0] == 100, (64...127).contains(parts[1]) {
-            return true
-        }
+    public static func isPrivateOrCGNATIPv4(_ ip: String) -> Bool {
+        let parts = ip.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else { return false }
+        if parts[0] == 10 { return true }
+        if parts[0] == 172 && (16...31).contains(parts[1]) { return true }
+        if parts[0] == 192 && parts[1] == 168 { return true }
+        if parts[0] == 100 && (64...127).contains(parts[1]) { return true }
         return false
+    }
+
+    public var isCGNAT: Bool {
+        Self.isPrivateOrCGNATIPv4(wanIP)
     }
 }
 
@@ -442,40 +386,32 @@ public struct PublicIPInfo: Codable, Sendable {
     public var isp: String = ""
     public var asn: String = ""
 
+    public init(
+        ip: String = "探测中...",
+        countryCode: String = "",
+        city: String = "",
+        isp: String = "",
+        asn: String = ""
+    ) {
+        self.ip = ip
+        self.countryCode = countryCode
+        self.city = city
+        self.isp = isp
+        self.asn = asn
+    }
+
     public var displayIP: String {
         ip == "探测中..." ? L10n.t("探测中...", "Probing...") : ip
     }
 
-    public var flagEmoji: String {
-        guard countryCode.count == 2 else { return "🌐" }
-        let base: UInt32 = 127397
-        var s = ""
-        for v in countryCode.uppercased().unicodeScalars {
-            if let scalar = UnicodeScalar(base + v.value) {
-                s.unicodeScalars.append(scalar)
-            }
-        }
-        return s.isEmpty ? "🌐" : s
+    public var regionBadge: String {
+        let cc = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return cc.count == 2 ? cc : "WAN"
     }
 
     public var locationSummary: String {
         let parts = [city, isp].filter { !$0.isEmpty }
         return parts.isEmpty ? asn : parts.joined(separator: " · ")
-    }
-}
-
-public struct DayThroughputRecord: Codable, Identifiable, Sendable {
-    public var id: String { dateKey }
-    public var dateKey: String // yyyy-MM-dd
-    public var macRxBytes: UInt64
-    public var macTxBytes: UInt64
-    public var routerDeltaBytes: UInt64
-    public var peakDownloadBps: Double
-    public var isFuture: Bool = false
-
-    public var effectiveTotalBytes: UInt64 {
-        if isFuture { return 0 }
-        return max(macRxBytes + macTxBytes, routerDeltaBytes)
     }
 }
 

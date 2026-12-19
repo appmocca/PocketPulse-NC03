@@ -3,16 +3,24 @@ import PackageDescription
 
 let package = Package(
     name: "PocketPulse",
-    platforms: [
-        .macOS(.v14)
-    ],
+    platforms: [.macOS(.v14)],
     products: [
         .executable(name: "PocketPulse", targets: ["PocketPulse"])
     ],
     targets: [
+        .target(
+            name: "PocketPulseKit",
+            path: "Sources/PocketPulse"
+        ),
         .executableTarget(
             name: "PocketPulse",
-            path: "Sources/PocketPulse"
+            dependencies: ["PocketPulseKit"],
+            path: "Sources/PocketPulseMain"
+        ),
+        .testTarget(
+            name: "PocketPulseTests",
+            dependencies: ["PocketPulseKit"],
+            path: "Tests/PocketPulseTests"
         )
     ]
 )

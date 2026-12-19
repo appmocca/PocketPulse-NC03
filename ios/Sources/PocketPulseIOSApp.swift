@@ -9,7 +9,6 @@ struct PocketPulseIOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootAdaptiveView(vm: vm, hinge: hinge)
-                .preferredColorScheme(vm.appTheme.preferredColorScheme ?? .dark)
         }
         .onChange(of: scenePhase) { _, phase in
             vm.setAppActive(phase == .active)
@@ -20,7 +19,6 @@ struct PocketPulseIOSApp: App {
 private enum IOSTab: Hashable {
     case dashboard
     case controls
-    case probes
     case settings
 }
 
@@ -28,11 +26,13 @@ private struct RootAdaptiveView: View {
     @ObservedObject var vm: IOSDashboardViewModel
     @ObservedObject var hinge: DuoHingeMonitor
     @Environment(\.horizontalSizeClass) private var hSizeClass
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var activeTab: IOSTab = .dashboard
-    @State private var controlTab: IOSControlCenterTab = .radio
-    @State private var showWideProbesSheet: Bool = false
+    @State private var controlTab: IOSControlCenterTab = .cellular
     @State private var showWideSettingsSheet: Bool = false
+
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
@@ -59,19 +59,6 @@ private struct RootAdaptiveView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
         }
-        .sheet(isPresented: $showWideProbesSheet) {
-            NavigationStack {
-                ZStack {
-                    GlisseIOSBackdrop()
-                    IOSProbesView(vm: vm)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(vm.t("关闭", "Close")) { showWideProbesSheet = false }
-                    }
-                }
-            }
-        }
         .sheet(isPresented: $showWideSettingsSheet) {
             NavigationStack {
                 ZStack {
@@ -91,47 +78,90 @@ private struct RootAdaptiveView: View {
     private func flexDeskSplitLayout(geo: GeometryProxy) -> some View {
         let topPad: CGFloat = geo.safeAreaInsets.top >= 44 ? 0 : 12
         let bottomScrollPad: CGFloat = max(24, geo.safeAreaInsets.bottom + 12)
+        let cyan = GlissePalette.cyan(isDark: isDark)
 
-        return VStack(spacing: 16) {
+        return VStack(spacing: 14) {
             IOSFlexTopHUDView(vm: vm, hinge: hinge)
                 .frame(maxHeight: geo.size.height * 0.44)
 
-            // Center fold hinge spacer
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(GlissePalette.subtleBorder(isDark: isDark))
                 .frame(height: 1)
                 .padding(.horizontal, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label(vm.t("快捷硬件操控", "Quick Hardware Controls"), systemImage: "slider.horizontal.3")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(GlissePalette.cyan)
-                        Spacer()
-                        GlisseIOSOptionStrip(
-                            options: [("5g only", vm.t("仅 5G", "5G")), ("auto", vm.t("自动", "Auto")), ("4g only", vm.t("仅 4G", "4G"))],
-                            selection: Binding(
-                                get: { vm.snapshot.acqOrder.isEmpty ? "auto" : vm.snapshot.acqOrder.lowercased() },
-                                set: { val in Task { await vm.updatePreferredNetworkMode(val) } }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label(vm.t("快捷硬件操控", "Quick Controls"), systemImage: "slider.horizontal.3")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(cyan)
+                            Spacer()
+                            GlisseIOSOptionStrip(
+                                options: [
+                                    ("5g only", vm.t("5G", "5G")),
+                                    ("auto", vm.t("Auto", "Auto")),
+                                    ("4g only", vm.t("4G", "4G"))
+                                ],
+                                selection: Binding(
+                                    get: {
+                                        let cur = vm.snapshot.acqOrder.lowercased()
+                                        if cur == "5g only" || cur == "sa" { return "5g only" }
+                                        if cur == "4g only" { return "4g only" }
+                                        return "auto"
+                                    },
+                                    set: { val in Task { await vm.updatePreferredNetworkMode(val) } }
+                                )
+                            )
+                        }
+
+                        Divider().opacity(isDark ? 0.28 : 0.45)
+
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            GlisseIOSPillButton(
+                                vm.t("扫描最优 5G", "Scan Best 5G"),
+                                icon: "dot.radiowaves.left.and.right",
+                                variant: .filled,
+                                isLoading: vm.isScanningBands
+                            ) {
+                                vm.startBandScan(scan5G: true)
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            GlisseIOSPillButton(
+                                vm.t("一键换 IP", "New IP"),
+                                icon: "arrow.triangle.2.circlepath",
+                                variant: .glass,
+                                isLoading: vm.isRedialing
+                            ) {
+                                Task { await vm.redialForNewIP() }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+
+                        HStack {
+                            Text(vm.t("强制救回 Wi-Fi", "Rescue Wi-Fi"))
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            GlisseIOSPillButton(vm.t("强制开启", "Enable AP"), icon: "wifi", variant: .glass) {
+                                Task { await vm.recoverWifiNow() }
+                            }
+                        }
+
+                        Divider().opacity(isDark ? 0.28 : 0.45)
+
+                        GlisseIOSToggleRow(
+                            vm.t("电池保护", "Battery Safe-Charge"),
+                            subtitle: vm.t("长期插电限充保护", "Limits charge when plugged in"),
+                            isOn: Binding(
+                                get: { vm.snapshot.batterySafeChargeEnabled },
+                                set: { newVal in
+                                    if newVal != vm.snapshot.batterySafeChargeEnabled {
+                                        Task { await vm.toggleBatterySafeCharge() }
+                                    }
+                                }
                             )
                         )
-                    }
-                    .glisseIOSCard()
-
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        GlisseIOSPillButton(vm.t("扫描最优 5G", "Scan Best 5G"), icon: "dot.radiowaves.left.and.right", variant: .filled, isLoading: vm.isScanningBands) {
-                            vm.startBandScan(scan5G: true)
-                        }
-                        GlisseIOSPillButton(vm.t("一键重拨换 IP", "Redial New IP"), icon: "arrow.clockwise", variant: .glass, isLoading: vm.isRedialing) {
-                            Task { await vm.redialForNewIP() }
-                        }
-                        GlisseIOSPillButton(vm.t("强制救回 Wi-Fi", "Rescue Wi-Fi"), icon: "wifi", variant: .glass) {
-                            Task { await vm.recoverWifiNow() }
-                        }
-                        GlisseIOSPillButton(vm.snapshot.batterySafeChargeEnabled ? vm.t("电池保护: 开", "Safe-Charge: ON") : vm.t("电池保护: 关", "Safe-Charge: OFF"), icon: "checkmark.shield.fill", variant: .glass) {
-                            Task { await vm.toggleBatterySafeCharge() }
-                        }
                     }
                     .glisseIOSCard()
                 }
@@ -149,40 +179,35 @@ private struct RootAdaptiveView: View {
         let trailingPad: CGFloat = geo.safeAreaInsets.trailing >= 30 ? 6 : 16
         let bottomScrollPad: CGFloat = max(28, geo.safeAreaInsets.bottom + 14)
         let innerWidth = max(320, geo.size.width - leadingPad - trailingPad)
-        let dividerAndSpacing: CGFloat = 29 // 14 + 0.7 + 14
+        let dividerAndSpacing: CGFloat = 29
         let leftWidth = max(308, (innerWidth - dividerAndSpacing) * (geo.size.height > geo.size.width ? 0.48 : 0.46))
         let rightWidth = max(300, innerWidth - leftWidth - dividerAndSpacing)
+
+        let statusColor: Color = vm.snapshot.isConnectedToNC03
+            ? (vm.snapshot.isLoggedIn ? GlissePalette.onGreen(isDark: isDark) : GlissePalette.warning(isDark: isDark))
+            : .secondary
+        let mint = GlissePalette.mint(isDark: isDark)
 
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(vm.snapshot.isConnectedToNC03 ? (vm.snapshot.isLoggedIn ? Color.green : Color.orange) : Color.secondary)
+                        .fill(statusColor)
                         .frame(width: 9, height: 9)
-                    Text("PocketPulse-NC03")
+                    Text("PocketPulse")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                     if hinge.isHingeHardwareDetected {
                         Text(hinge.localizedPostureLabel(vm.t))
                             .font(.system(size: 10.5, weight: .semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .foregroundStyle(.mint)
-                            .glisseInteractiveSurface(in: Capsule(), tint: .mint)
-                    } else if vm.isDemoMode {
-                        Text("iPhone Duo Wide View")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(.cyan)
-                            .glisseInteractiveSurface(in: Capsule(), tint: .cyan)
+                            .foregroundStyle(mint)
+                            .glisseInteractiveSurface(in: Capsule(), tint: mint)
                     }
                 }
 
                 Spacer()
 
-                GlisseIOSPillButton(vm.t("底层探针", "Probes"), icon: "waveform.path.ecg.rectangle", variant: .glass) {
-                    showWideProbesSheet = true
-                }
                 GlisseIOSPillButton(vm.t("设置", "Settings"), icon: "gearshape.fill", variant: .glass) {
                     showWideSettingsSheet = true
                 }
@@ -193,7 +218,7 @@ private struct RootAdaptiveView: View {
             .padding(.horizontal, 4)
             .padding(.bottom, 7)
 
-            Divider().opacity(0.22)
+            Divider().opacity(isDark ? 0.25 : 0.45)
 
             HStack(alignment: .top, spacing: 14) {
                 IOSDashboardView(
@@ -208,7 +233,7 @@ private struct RootAdaptiveView: View {
                 .frame(width: leftWidth)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.12))
+                    .fill(GlissePalette.subtleBorder(isDark: isDark))
                     .frame(width: 0.7)
                     .padding(.top, 6)
 
@@ -228,7 +253,7 @@ private struct RootAdaptiveView: View {
         .padding(.trailing, trailingPad)
     }
 
-    // MARK: - Folded Duo / Standard iPhone TabView
+    // MARK: - Folded Duo / Standard iPhone Compact 3-Tab Layout
     private var compactTabLayout: some View {
         TabView(selection: $activeTab) {
             IOSDashboardView(vm: vm, hinge: hinge, isDualPane: false) { tab in
@@ -242,15 +267,9 @@ private struct RootAdaptiveView: View {
 
             IOSControlCenterView(vm: vm, selectedTab: $controlTab, isWideLayout: false)
                 .tabItem {
-                    Label(vm.t("硬件控制", "Controls"), systemImage: "slider.horizontal.3")
+                    Label(vm.t("控制", "Controls"), systemImage: "slider.horizontal.3")
                 }
                 .tag(IOSTab.controls)
-
-            IOSProbesView(vm: vm)
-                .tabItem {
-                    Label(vm.t("底层探针", "Probes"), systemImage: "waveform.path.ecg.rectangle")
-                }
-                .tag(IOSTab.probes)
 
             IOSSettingsView(vm: vm, hinge: hinge)
                 .tabItem {
@@ -258,6 +277,6 @@ private struct RootAdaptiveView: View {
                 }
                 .tag(IOSTab.settings)
         }
-        .tint(GlissePalette.cyan)
+        .tint(GlissePalette.cyan(isDark: isDark))
     }
 }

@@ -1,20 +1,18 @@
 import SwiftUI
 import AppKit
+import Network
 
 @MainActor
 public final class DashboardViewModel: ObservableObject {
     @Published public var snapshot = NC03Snapshot()
     @Published public var linkMedium: PhysicalLinkMedium = .standby
     @Published public var speedHistory: [SpeedSample] = (0..<60).map { i in
-        SpeedSample(timestamp: Date().addingTimeInterval(Double(i - 60)), downloadBps: 0, uploadBps: 0)
+        SpeedSample(id: i, timestamp: Date().addingTimeInterval(Double(i - 60)), downloadBps: 0, uploadBps: 0)
     }
     @Published public var currentDownloadBps: Double = 0
     @Published public var currentUploadBps: Double = 0
     @Published public var peakDownloadBps: Double = 0
-    @Published public var todayMacBytes: UInt64 = 0
-    @Published public var monthLedgerTotalBytes: UInt64 = 0
-    @Published public var monthMacBytes: UInt64 = 0
-    @Published public var monthGrid: [DayThroughputRecord] = []
+    @Published public var sessionFallbackBytes: UInt64 = 0
     @Published public var localIP: String = "-"
     @Published public var activeInterfaceName: String = "en0"
     @Published public var lanLatencyMs: Double? = nil
@@ -23,46 +21,79 @@ public final class DashboardViewModel: ObservableObject {
 
     @Published public var appLanguage: AppLanguage = .system {
         didSet {
-            if !isPreviewInstance {
-                UserDefaults.standard.set(appLanguage.rawValue, forKey: "appLanguage_v16")
+            if isLiveInstance {
+                UserDefaults.standard.set(appLanguage.rawValue, forKey: "appLanguage")
             }
             L10n.current = appLanguage
             onStatusBarNeedsRedraw?()
         }
     }
-    @Published public var appTheme: AppTheme = .liquidGlass {
-        didSet {
-            if !isPreviewInstance {
-                UserDefaults.standard.set(appTheme.rawValue, forKey: "appTheme_v18")
-            }
-            GlisseThemeStore.shared.theme = appTheme
-        }
-    }
+
     @Published public var densityMode: MenuBarDensityMode = .compact {
         didSet {
-            if !isPreviewInstance {
-                UserDefaults.standard.set(densityMode.rawValue, forKey: "densityMode_v12")
+            if isLiveInstance {
+                UserDefaults.standard.set(densityMode.rawValue, forKey: "densityMode")
             }
             onStatusBarNeedsRedraw?()
         }
     }
-    @Published public var hideDockIcon: Bool = false {
+
+    @Published public var autoHideWhenOffline: Bool = false {
         didSet {
-            if !isPreviewInstance {
-                UserDefaults.standard.set(hideDockIcon, forKey: "hideDockIcon")
-                NSApp.setActivationPolicy(hideDockIcon ? .accessory : .regular)
+            if isLiveInstance {
+                UserDefaults.standard.set(autoHideWhenOffline, forKey: "autoHideWhenOffline")
+            }
+            onStatusBarNeedsRedraw?()
+        }
+    }
+
+    @Published public var autoSafeChargeOnUSB: Bool = true {
+        didSet {
+            if isLiveInstance {
+                UserDefaults.standard.set(autoSafeChargeOnUSB, forKey: "autoSafeChargeOnUSB")
             }
         }
     }
-    public var isPreviewInstance: Bool = false
 
-    public func t(_ zh: String, _ en: String) -> String {
-        appLanguage.resolvedIsEnglish ? en : zh
+    @Published public var enableHealthNotifications: Bool = true {
+        didSet {
+            if isLiveInstance {
+                UserDefaults.standard.set(enableHealthNotifications, forKey: "enableHealthNotifications")
+            }
+        }
     }
-    @Published public var isDemoBoostMode: Bool = false
+
+    @Published public var monthlyQuotaGB: Int = 0 {
+        didSet {
+            if isLiveInstance {
+                UserDefaults.standard.set(monthlyQuotaGB, forKey: "monthlyQuotaGB")
+            }
+        }
+    }
+
+    @Published public var launchAtLogin: Bool = false {
+        didSet {
+            guard isLiveInstance, !isRevertingLaunchAtLogin else { return }
+            do {
+                try LaunchAtLoginManager.setEnabled(launchAtLogin)
+            } catch {
+                isRevertingLaunchAtLogin = true
+                launchAtLogin = oldValue
+                isRevertingLaunchAtLogin = false
+                showToast(t("开机自启设置失败: \(error.localizedDescription)", "Launch at login failed: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    @Published public var isPopoverPinned: Bool = false {
+        didSet {
+            onPinStateChanged?(isPopoverPinned)
+        }
+    }
+
+    @Published public var isStandbySleeping: Bool = false
     @Published public var toastMessage: String? = nil
-    @Published public var fupSuspected: Bool = false
-    @Published public var isPanelVisible: Bool = true
+    @Published public var isPanelVisible: Bool = false
     @Published public var isRedialing: Bool = false
     @Published public var activeControlTaskTitle: String? = nil
     @Published public var bandScanResults: [BandScanResult] = []
@@ -71,19 +102,29 @@ public final class DashboardViewModel: ObservableObject {
 
     public var isControlBusy: Bool { activeControlTaskTitle != nil }
 
-    private var bandScanTask: Task<Void, Never>? = nil
-
     public var onStatusBarNeedsRedraw: (() -> Void)?
+    public var onPinStateChanged: ((Bool) -> Void)?
     public private(set) var savedPassword: String = ""
+    public private(set) var isLiveInstance: Bool = false
 
     private let nc03Client = NC03Client(gatewayHost: "192.168.0.1")
     private let systemTelemetry = SystemTelemetry()
-    private let ledger = ThroughputLedger()
+    private let notificationGuardian = NotificationGuardian()
+
+    private var pathMonitor: NWPathMonitor?
+    private var pathDebounceTask: Task<Void, Never>?
+    private var bandScanTask: Task<Void, Never>?
     private var speedTimer: Timer?
+
     private var tickCounter: Int = 0
     private var pollCount: Int = 0
+    private var nextSampleID: Int = 59
+    private var isPollingRouter: Bool = false
+    private var consecutiveGatewayFailures: Int = 0
+    private var didAutoTriggerSafeChargeThisSession: Bool = false
+    private var isRevertingLaunchAtLogin: Bool = false
+
     private var lastPublicIPFetchDate: Date?
-    private var consecutiveCappedSamples: Int = 0
     private var lastRouterRxBytes: UInt64? = nil
     private var lastRouterTxBytes: UInt64? = nil
     private var lastRouterBytesTime: TimeInterval? = nil
@@ -96,20 +137,16 @@ public final class DashboardViewModel: ObservableObject {
     private var hasRouterFlushAnchor: Bool = false
     private var lastVerifiedNC03Uptime: TimeInterval = 0
 
-    /// Prioritizes NC03's router-wide 1-day usage when available, else Mac NIC today delta
     public var effectiveDayBytes: UInt64 {
-        if let rDay = snapshot.routerDayUsedBytes, rDay > 0 {
-            return max(rDay, todayMacBytes)
-        }
-        return todayMacBytes
+        snapshot.routerDayUsedBytes ?? sessionFallbackBytes
     }
 
-    /// Prioritizes NC03's router-wide 1-month usage when available, else persistent ledger
     public var effectiveMonthBytes: UInt64 {
-        if let rMonth = snapshot.routerMonthUsedBytes, rMonth > 0 {
-            return rMonth
-        }
-        return max(monthLedgerTotalBytes, effectiveDayBytes)
+        snapshot.routerMonthUsedBytes ?? effectiveDayBytes
+    }
+
+    public var monthlyQuotaUsageRatio: Double? {
+        monthlyQuotaGB > 0 ? Double(effectiveMonthBytes) / Double(UInt64(monthlyQuotaGB) * 1_073_741_824) : nil
     }
 
     /// Guarantees at least 1 connected device when this Mac is actively on 192.168.0.x or connected to NC03
@@ -120,51 +157,65 @@ public final class DashboardViewModel: ObservableObject {
         return 0
     }
 
+    public func t(_ zh: String, _ en: String) -> String {
+        appLanguage.resolvedIsEnglish ? en : zh
+    }
+
     public init(startLoops shouldStartLoops: Bool = true) {
-        self.isPreviewInstance = !shouldStartLoops
         if shouldStartLoops {
-            if let savedLang = UserDefaults.standard.string(forKey: "appLanguage_v16"),
+            let defaults = UserDefaults.standard
+            if let savedLang = defaults.string(forKey: "appLanguage") ?? defaults.string(forKey: "appLanguage_v16"),
                let lang = AppLanguage(rawValue: savedLang) {
                 self.appLanguage = lang
                 L10n.current = lang
             } else {
                 L10n.current = .system
             }
-            if let savedMode = UserDefaults.standard.string(forKey: "densityMode_v12"),
+            if let savedMode = defaults.string(forKey: "densityMode") ?? defaults.string(forKey: "densityMode_v12"),
                let mode = MenuBarDensityMode(rawValue: savedMode) {
                 self.densityMode = mode
             }
-            if let savedTheme = UserDefaults.standard.string(forKey: "appTheme_v18"),
-               let theme = AppTheme(rawValue: savedTheme) {
-                self.appTheme = theme
-                GlisseThemeStore.shared.theme = theme
+            if defaults.object(forKey: "autoHideWhenOffline") != nil {
+                self.autoHideWhenOffline = defaults.bool(forKey: "autoHideWhenOffline")
             }
-            self.hideDockIcon = UserDefaults.standard.bool(forKey: "hideDockIcon")
+            if defaults.object(forKey: "autoSafeChargeOnUSB") != nil {
+                self.autoSafeChargeOnUSB = defaults.bool(forKey: "autoSafeChargeOnUSB")
+            }
+            if defaults.object(forKey: "enableHealthNotifications") != nil {
+                self.enableHealthNotifications = defaults.bool(forKey: "enableHealthNotifications")
+            }
+            if defaults.object(forKey: "monthlyQuotaGB") != nil {
+                self.monthlyQuotaGB = max(0, defaults.integer(forKey: "monthlyQuotaGB"))
+            }
+            self.launchAtLogin = LaunchAtLoginManager.isEnabled
             self.savedPassword = ConfigStore.loadPassword() ?? ""
-            self.peakDownloadBps = ledger.allTimePeakDownloadBps
-            refreshLedgerSummary()
-            startLoops()
+            self.isLiveInstance = true
+            startNetworkMonitoring()
+            Task {
+                await pollRouterAndLatency(force: true)
+                if snapshot.isConnectedToNC03 {
+                    await refreshPublicIP(force: true)
+                }
+            }
         }
     }
 
     public func updatePassword(_ newPassword: String) {
         let trimmed = newPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            ConfigStore.clearPassword()
+            savedPassword = ""
+            showToast(t("已清除管理密码", "Admin password cleared"))
+            return
+        }
         savedPassword = trimmed
         ConfigStore.savePassword(trimmed)
         showToast(t("密码已保存，正在直连同步 NC03...", "Password saved, syncing NC03..."))
-        Task { await pollRouterAndLatency(force: true) }
+        Task { await pollRouterAndLatency(force: true, userInitiated: true) }
     }
 
     public func forceRefreshNow() async {
-        await pollRouterAndLatency(force: true)
-    }
-
-    public func resetLocalMacLedger() {
-        ledger.resetMacUsage()
-        peakDownloadBps = 0
-        refreshLedgerSummary()
-        onStatusBarNeedsRedraw?()
-        showToast(t("已重置本机实测流量账本", "Local usage ledger reset"))
+        await pollRouterAndLatency(force: true, userInitiated: true)
     }
 
     public func showToast(_ msg: String) {
@@ -175,6 +226,23 @@ public final class DashboardViewModel: ObservableObject {
                 withAnimation { toastMessage = nil }
             }
         }
+    }
+
+    public func copyMGDBDiagnosticsToClipboard() {
+        var lines: [String] = [
+            "diagnosticStatus = \(snapshot.diagnosticStatus)",
+            "isConnectedToNC03 = \(snapshot.isConnectedToNC03)",
+            "isLoggedIn = \(snapshot.isLoggedIn)",
+            "linkMedium = \(linkMedium.rawValue)",
+            "localIP = \(localIP) (\(activeInterfaceName))"
+        ]
+        for key in snapshot.rawMGDBPreview.keys.sorted() {
+            lines.append("\(key) = \(snapshot.rawMGDBPreview[key] ?? "")")
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(lines.joined(separator: "\n"), forType: .string)
+        showToast(t("已复制底层 MGDB 诊断数据", "MGDB diagnostics copied to clipboard"))
     }
 
     public func switchSTPAMode() async {
@@ -357,19 +425,6 @@ public final class DashboardViewModel: ObservableObject {
         if !ok { snapshot.dataRoamingEnabled = prev }
     }
 
-    public func toggleFastBoot(_ enabled: Bool) async {
-        let prev = snapshot.fastBootEnabled
-        if snapshot.isConnectedToNC03 && snapshot.isLoggedIn {
-            snapshot.fastBootEnabled = enabled
-        }
-        let ok = await runControlAction(
-            taskTitle: enabled ? t("正在开启快启待机...", "Enabling fast boot...") : t("正在关闭快启待机...", "Disabling fast boot..."),
-            successMsg: enabled ? t("已开启快启待机", "Fast boot enabled") : t("已关闭快启待机", "Fast boot disabled"),
-            failMsg: t("快启待机设置失败", "Fast boot toggle failed")
-        ) { try await self.nc03Client.setFastBoot(enabled: enabled) }
-        if !ok { snapshot.fastBootEnabled = prev }
-    }
-
     public func rebootRouter() async {
         await runControlAction(
             taskTitle: t("正在发送远程软重启指令...", "Sending reboot command..."),
@@ -414,20 +469,6 @@ public final class DashboardViewModel: ObservableObject {
         if !ok { snapshot.autoSleepTimer = prev }
     }
 
-    public func updateLCDTurnOffTime(_ secs: String) async {
-        let prev = snapshot.lcdTurnOffSeconds
-        if snapshot.isConnectedToNC03 && snapshot.isLoggedIn {
-            snapshot.lcdTurnOffSeconds = secs
-        }
-        let isEco = (snapshot.powerSavingMode == "eco")
-        let ok = await runControlAction(
-            taskTitle: t("正在设置屏幕熄屏时间 (\(secs)s)...", "Setting screen timeout (\(secs)s)..."),
-            successMsg: t("屏幕熄屏时间已设为 \(secs) 秒", "Screen timeout set to \(secs)s"),
-            failMsg: t("熄屏时间设置失败", "Screen timeout update failed")
-        ) { try await self.nc03Client.setLCDTurnOffTime(seconds: secs, isEco: isEco) }
-        if !ok { snapshot.lcdTurnOffSeconds = prev }
-    }
-
     public func toggleACAutoStart(_ enabled: Bool) async {
         let prev = snapshot.acAutoStartEnabled
         if snapshot.isConnectedToNC03 && snapshot.isLoggedIn {
@@ -452,14 +493,6 @@ public final class DashboardViewModel: ObservableObject {
             failMsg: t("Wi-Fi 发射功率设置失败", "Wi-Fi TX power update failed")
         ) { try await self.nc03Client.setWifiTxPower(level: level) }
         if !ok { snapshot.wifiTxPowerLevel = prev }
-    }
-
-    public func updateWifiPrivacy(isolate: String, priSwitch: String) async {
-        await runControlAction(
-            taskTitle: t("正在更新 Wi-Fi 访问隔离策略...", "Updating Wi-Fi isolation policy..."),
-            successMsg: t("Wi-Fi 隔离策略已更新", "Wi-Fi isolation updated"),
-            failMsg: t("Wi-Fi 隔离策略设置失败", "Wi-Fi isolation update failed")
-        ) { try await self.nc03Client.setWifiPrivacySeparator(isolate: isolate, priSwitch: priSwitch) }
     }
 
     public func toggleWifiTotalSwitch(_ enabled: Bool) async {
@@ -490,19 +523,6 @@ public final class DashboardViewModel: ObservableObject {
             failMsg: t("USB 共享设置失败", "USB tethering toggle failed")
         ) { try await self.nc03Client.setUSBTethering(enabled: enabled) }
         if !ok { snapshot.usbTetheringEnabled = prev }
-    }
-
-    public func updateUSBSpeedType(_ speed: String) async {
-        let prev = snapshot.usbSpeedType
-        if snapshot.isConnectedToNC03 && snapshot.isLoggedIn {
-            snapshot.usbSpeedType = speed
-        }
-        let ok = await runControlAction(
-            taskTitle: t("正在切换 USB \(speed) 模式...", "Switching to USB \(speed) mode..."),
-            successMsg: t("USB 速率模式已切换为 USB \(speed)", "USB speed switched to USB \(speed)"),
-            failMsg: t("USB 速率切换失败", "USB speed switch failed")
-        ) { try await self.nc03Client.setUSBSpeedType(speed) }
-        if !ok { snapshot.usbSpeedType = prev }
     }
 
     public func applyIPPassthrough(enabled: Bool, lanType: String) async {
@@ -644,7 +664,6 @@ public final class DashboardViewModel: ObservableObject {
                         encounteredError = error.localizedDescription
                         break
                     }
-                    // Wait 3.5s so the modem drops the previous band before sampling (avoids stale metrics)
                     try? await Task.sleep(nanoseconds: 3_500_000_000)
                     if Task.isCancelled { break }
                 } else {
@@ -750,32 +769,66 @@ public final class DashboardViewModel: ObservableObject {
         }
     }
 
-    public func exportShowcaseToClipboard() {
-        let poster = ShowcasePosterView(
-            snapshot: snapshot,
-            medium: linkMedium,
-            downloadBps: currentDownloadBps,
-            uploadBps: currentUploadBps,
-            peakDownloadBps: peakDownloadBps,
-            dayBytes: effectiveDayBytes,
-            monthBytes: effectiveMonthBytes,
-            lanLatencyMs: lanLatencyMs,
-            wanLatencyMs: wanLatencyMs,
-            publicIP: publicIP
-        )
-        if ShowcaseExporter.copyToClipboard(view: poster) {
-            showToast(t("📸 2x 高清脱敏晒图卡片已复制到剪贴板！", "📸 2x Redacted Showcase Card copied to clipboard!"))
-        } else {
-            showToast(t("生成晒图失败", "Failed to export showcase card"))
+    // MARK: - Zero-Idle-CPU Network Engine
+
+    private func startNetworkMonitoring() {
+        let queue = DispatchQueue(label: "com.pocketpulse.pathmonitor", qos: .utility)
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.schedulePathChangeHandling()
+            }
+        }
+        monitor.start(queue: queue)
+        pathMonitor = monitor
+    }
+
+    private func schedulePathChangeHandling() {
+        pathDebounceTask?.cancel()
+        pathDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.handleNetworkPathChanged()
         }
     }
 
-    private func startLoops() {
-        Task {
-            await pollRouterAndLatency(force: true)
-            await refreshPublicIP(force: true)
+    private func handleNetworkPathChanged() {
+        if SystemTelemetry.findSubnetInterfaceName(prefix: "192.168.0.") == nil {
+            enterZeroCPUStandby()
+        } else if isStandbySleeping || speedTimer == nil {
+            consecutiveGatewayFailures = 0
+            Task { await pollRouterAndLatency(force: true) }
         }
+    }
 
+    private func enterZeroCPUStandby() {
+        let alreadySilent = isStandbySleeping
+            && speedTimer == nil
+            && !snapshot.isConnectedToNC03
+            && linkMedium == .standby
+        speedTimer?.invalidate()
+        speedTimer = nil
+        isStandbySleeping = true
+        snapshot.isConnectedToNC03 = false
+        linkMedium = .standby
+        currentDownloadBps = 0
+        currentUploadBps = 0
+        lanLatencyMs = nil
+        wanLatencyMs = nil
+        localIP = "-"
+        didAutoTriggerSafeChargeThisSession = false
+        consecutiveGatewayFailures = 0
+        lastRouterRxBytes = nil
+        lastRouterTxBytes = nil
+        lastRouterBytesTime = nil
+        hasRouterFlushAnchor = false
+        if !alreadySilent {
+            onStatusBarNeedsRedraw?()
+        }
+    }
+
+    private func startSpeedTimerIfNeeded() {
+        guard !isStandbySleeping, speedTimer == nil else { return }
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.onSecondTick()
@@ -786,9 +839,19 @@ public final class DashboardViewModel: ObservableObject {
     }
 
     private func onSecondTick() async {
+        if isStandbySleeping {
+            speedTimer?.invalidate()
+            speedTimer = nil
+            return
+        }
         tickCounter += 1
 
         let sample = systemTelemetry.sampleSpeed(preferredSubnetPrefix: "192.168.0.")
+        if !sample.onNC03Subnet {
+            enterZeroCPUStandby()
+            return
+        }
+
         localIP = sample.localIP
         activeInterfaceName = sample.interfaceName
 
@@ -818,100 +881,105 @@ public final class DashboardViewModel: ObservableObject {
             ? 0
             : (smoothedRouterUpBps * 0.45 + targetRouterUp * 0.55)
 
-        let realDown = max(isVerifiedNC03 ? sample.downloadBps : 0, smoothedRouterDownBps)
-        let realUp = max(isVerifiedNC03 ? sample.uploadBps : 0, smoothedRouterUpBps)
-        var down = realDown
-        var up = realUp
-
-        if isDemoBoostMode {
-            let wave = (sin(Double(tickCounter) * 0.45) + 1.2) * 0.5
-            down += wave * 48.0 * 1024 * 1024 + Double.random(in: 2...9) * 1024 * 1024
-            up += wave * 8.5 * 1024 * 1024 + Double.random(in: 0.4...2.1) * 1024 * 1024
-        }
+        let down = max(isVerifiedNC03 ? sample.downloadBps : 0, smoothedRouterDownBps)
+        let up = max(isVerifiedNC03 ? sample.uploadBps : 0, smoothedRouterUpBps)
 
         currentDownloadBps = down
         currentUploadBps = up
-        if realDown > peakDownloadBps { peakDownloadBps = realDown }
+        if down > peakDownloadBps { peakDownloadBps = down }
 
-        speedHistory.append(SpeedSample(timestamp: Date(), downloadBps: down, uploadBps: up))
+        nextSampleID += 1
+        speedHistory.append(SpeedSample(id: nextSampleID, timestamp: Date(), downloadBps: down, uploadBps: up))
         if speedHistory.count > 60 {
             speedHistory.removeFirst(speedHistory.count - 60)
         }
 
         if isVerifiedNC03 {
-            ledger.recordMacSample(deltaRx: sample.deltaRx, deltaTx: sample.deltaTx, currentDownloadBps: realDown)
+            sessionFallbackBytes += sample.deltaRx &+ sample.deltaTx
         }
-        if tickCounter % 3 == 0 || isPanelVisible {
-            refreshLedgerSummary()
-        }
-
-        let mbps = (down * 8.0) / 1_000_000.0
-        if snapshot.signalLevel >= 3 && mbps > 0.85 && mbps < 1.15 {
-            consecutiveCappedSamples += 1
-        } else if mbps > 2.5 {
-            consecutiveCappedSamples = 0
-        }
-        fupSuspected = consecutiveCappedSamples >= 12
 
         onStatusBarNeedsRedraw?()
 
-        let routerInterval = isPanelVisible ? 2 : 10
-        if tickCounter % routerInterval == 0 && !isControlBusy && !isScanningBands {
+        let routerInterval = isPanelVisible ? 3 : 12
+        if tickCounter % routerInterval == 0 && !isPollingRouter && !isControlBusy && !isScanningBands {
             await pollRouterAndLatency(force: false)
         }
 
-        if tickCounter % 120 == 0 {
-            await refreshPublicIP(force: false)
+        if snapshot.isConnectedToNC03 && tickCounter % 60 == 0 {
+            let shouldRefreshIP = lastPublicIPFetchDate.map { Date().timeIntervalSince($0) >= 600 } ?? true
+            if shouldRefreshIP {
+                await refreshPublicIP(force: false)
+            }
         }
     }
 
-    private func refreshLedgerSummary() {
-        let s = ledger.summary()
-        todayMacBytes = s.todayMacBytes
-        monthMacBytes = s.monthMacBytes
-        monthLedgerTotalBytes = s.monthLedgerTotalBytes
-        monthGrid = s.monthGrid
-    }
+    private func pollRouterAndLatency(force: Bool, userInitiated: Bool = false) async {
+        guard !isPollingRouter else { return }
+        isPollingRouter = true
+        defer { isPollingRouter = false }
 
-    private func pollRouterAndLatency(force: Bool) async {
-        async let hop1 = SystemTelemetry.measureDirectTCPLatencyMs(host: "192.168.0.1", port: 80, bindSubnetPrefix: "192.168.0.", timeout: 1.5)
-        async let hop2 = SystemTelemetry.measureTCPLatencyMs(host: "1.1.1.1", port: 443, timeout: 2.0)
+        if userInitiated {
+            consecutiveGatewayFailures = 0
+        }
+
+        guard let subnetIfName = SystemTelemetry.findSubnetInterfaceName(prefix: "192.168.0.") else {
+            enterZeroCPUStandby()
+            if force && userInitiated {
+                showToast(t("未检测到 192.168.0.x 网段连接，已进入零功耗待机", "No 192.168.0.x link detected; standby active"))
+            }
+            return
+        }
+        activeInterfaceName = subnetIfName
+
+        let useChineseProbe = snapshot.isChineseCarrierSIM || snapshot.operatorName.isEmpty
+        async let hop1 = SystemTelemetry.measureDirectTCPLatencyMs(
+            host: "192.168.0.1",
+            port: 80,
+            bindSubnetPrefix: "192.168.0.",
+            timeout: 1.5
+        )
+        async let hop2 = SystemTelemetry.measureCellularWANLatencyMs(
+            isChineseCarrier: useChineseProbe,
+            bindSubnetPrefix: "192.168.0.",
+            timeout: 1.6
+        )
 
         let (lanMs, wanMs) = await (hop1, hop2)
         self.lanLatencyMs = lanMs
         self.wanLatencyMs = wanMs
-
-        let onSubnet = localIP.hasPrefix("192.168.0.")
-        guard lanMs != nil || onSubnet || force else {
-            snapshot.isConnectedToNC03 = false
-            linkMedium = .standby
-            onStatusBarNeedsRedraw?()
-            return
-        }
 
         do {
             let needCfg = force || (pollCount % 5 == 0)
             pollCount += 1
             let result = try await nc03Client.pollSnapshot(
                 password: savedPassword.isEmpty ? nil : savedPassword,
-                includeClients: true,
+                includeClients: isPanelVisible || force,
                 includeControlConfig: needCfg
             )
             let previousWAN = snapshot.wanIP
+            let wasConnected = snapshot.isConnectedToNC03
+
             snapshot = result.snapshot
+            consecutiveGatewayFailures = 0
+            isStandbySleeping = false
+            startSpeedTimerIfNeeded()
+
             if snapshot.isConnectedToNC03 {
                 lastVerifiedNC03Uptime = ProcessInfo.processInfo.systemUptime
             }
+
             if let rx = snapshot.lifetimeRxBytes, let tx = snapshot.lifetimeTxBytes {
                 let now = ProcessInfo.processInfo.systemUptime
                 if let prevRx = lastRouterRxBytes, let prevTx = lastRouterTxBytes, let prevT = lastRouterBytesTime {
                     let dt = now - prevT
-                    if rx > prevRx || tx > prevTx {
+                    let dRx = SystemTelemetry.counterDelta32(current: rx, previous: prevRx)
+                    let dTx = SystemTelemetry.counterDelta32(current: tx, previous: prevTx)
+                    if dRx > 0 || dTx > 0 {
                         let minFlushSec: Double = hasRouterFlushAnchor ? 4.8 : 5.0
                         let effectiveDt = max(dt, minFlushSec)
                         if dt >= 0.5 && dt <= 35.0 {
-                            routerDownloadBps = rx >= prevRx ? Double(rx - prevRx) / effectiveDt : 0
-                            routerUploadBps = tx >= prevTx ? Double(tx - prevTx) / effectiveDt : 0
+                            routerDownloadBps = Double(dRx) / effectiveDt
+                            routerUploadBps = Double(dTx) / effectiveDt
                             lastRouterDeltaTime = now
                             routerSpeedValidUntil = now + 14.0
                         }
@@ -935,63 +1003,111 @@ public final class DashboardViewModel: ObservableObject {
                     lastRouterDeltaTime = now
                 }
             }
+
             if self.lanLatencyMs == nil {
                 self.lanLatencyMs = result.httpLatencyMs
             }
             if let detectedIP = result.detectedLocalIP, localIP == "-" {
                 localIP = detectedIP
             }
+
             linkMedium = SystemTelemetry.inferPhysicalMedium(
                 interfaceName: activeInterfaceName,
-                onNC03Subnet: localIP.hasPrefix("192.168.0."),
+                onNC03Subnet: true,
                 snapshot: snapshot
             )
-            ledger.syncRouterStats(dayBytes: snapshot.routerDayUsedBytes, monthBytes: snapshot.routerMonthUsedBytes)
-            refreshLedgerSummary()
 
-            if previousWAN != snapshot.wanIP && snapshot.wanIP != "-" {
+            notificationGuardian.checkAndNotify(
+                enabled: enableHealthNotifications,
+                temperatureC: snapshot.temperatureC,
+                batteryPercent: snapshot.batteryPercent,
+                isCharging: snapshot.isCharging,
+                monthUsedBytes: effectiveMonthBytes,
+                monthlyQuotaGB: monthlyQuotaGB
+            )
+
+            if autoSafeChargeOnUSB
+                && snapshot.isConnectedToNC03
+                && snapshot.isLoggedIn
+                && linkMedium == .usbDirect
+                && snapshot.isCharging
+                && !snapshot.batterySafeChargeEnabled
+                && !didAutoTriggerSafeChargeThisSession {
+                didAutoTriggerSafeChargeThisSession = true
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if (try? await self.nc03Client.setBatterySafeCharge(enabled: true)) == true {
+                        self.snapshot.batterySafeChargeEnabled = true
+                        self.showToast(self.t(
+                            "检测到 USB-C 直连供电，已自动开启电池寿命保护",
+                            "USB-C link detected; battery protection auto-enabled"
+                        ))
+                    }
+                }
+            }
+
+            let wanChanged = previousWAN != snapshot.wanIP && snapshot.wanIP != "-"
+            let firstConnect = !wasConnected && snapshot.isConnectedToNC03
+            if firstConnect || wanChanged {
                 await refreshPublicIP(force: true)
             }
         } catch {
+            consecutiveGatewayFailures += 1
+            if consecutiveGatewayFailures >= 3 {
+                enterZeroCPUStandby()
+                return
+            }
             let now = ProcessInfo.processInfo.systemUptime
             let recentlyVerified = lastVerifiedNC03Uptime > 0 && (now - lastVerifiedNC03Uptime) <= 30.0
-            snapshot.isConnectedToNC03 = (lanMs != nil || onSubnet) && recentlyVerified
+            snapshot.isConnectedToNC03 = recentlyVerified
             snapshot.diagnosticStatus = t(
                 "连接 192.168.0.1 异常: \(error.localizedDescription)",
                 "192.168.0.1 connection error: \(error.localizedDescription)"
             )
             linkMedium = snapshot.isConnectedToNC03
-                ? SystemTelemetry.inferPhysicalMedium(interfaceName: activeInterfaceName, onNC03Subnet: onSubnet, snapshot: snapshot)
+                ? SystemTelemetry.inferPhysicalMedium(interfaceName: activeInterfaceName, onNC03Subnet: true, snapshot: snapshot)
                 : .standby
         }
         onStatusBarNeedsRedraw?()
     }
 
     private func refreshPublicIP(force: Bool) async {
-        if !force, let last = lastPublicIPFetchDate, Date().timeIntervalSince(last) < 60 {
+        if !force, let last = lastPublicIPFetchDate, Date().timeIntervalSince(last) < 600 {
             return
         }
-        if let info = await SystemTelemetry.fetchPublicIPInfo() {
+        if let info = await SystemTelemetry.fetchPublicIPInfo(bindSubnetPrefix: "192.168.0.") {
             publicIP = info
             lastPublicIPFetchDate = Date()
         }
     }
 }
 
+private struct StatusBarRenderSignature: Equatable {
+    let isConnected: Bool
+    let isDark: Bool
+    let densityMode: MenuBarDensityMode
+    let shortGen: String
+    let signalLevel: Int
+    let upLabel: String
+    let downLabel: String
+    let quantizedBars: [UInt8]
+}
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     static let shared = AppDelegate()
 
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
-    private var hudWindow: NSPanel?
     private var vm: DashboardViewModel!
     private var outsideClickMonitor: Any? = nil
+    private var temporarilyRevealed: Bool = false
+    private var lastRenderSignature: StatusBarRenderSignature? = nil
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         vm = DashboardViewModel()
 
-        NSApp.setActivationPolicy(vm.hideDockIcon ? .accessory : .regular)
+        NSApp.setActivationPolicy(.accessory)
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let iconImg = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = iconImg
@@ -1007,68 +1123,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
-        popover.behavior = .transient
+        popover.behavior = vm.isPopoverPinned ? .applicationDefined : .transient
         popover.animates = true
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PopoverDashboardView(vm: vm, isStandaloneWindow: false))
+        popover.contentViewController = NSHostingController(rootView: PopoverDashboardView(vm: vm))
 
-        createFallbackHUDWindow()
-
+        vm.onPinStateChanged = { [weak self] pinned in
+            self?.popover.behavior = pinned ? .applicationDefined : .transient
+        }
         vm.onStatusBarNeedsRedraw = { [weak self] in
             self?.redrawStatusBarButton()
         }
         redrawStatusBarButton()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            self?.presentDashboardOnLaunch()
+        if vm.savedPassword.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, let button = self.statusItem.button else { return }
+                self.temporarilyRevealed = true
+                self.redrawStatusBarButton()
+                self.showPopover(relativeTo: button)
+            }
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        toggleDashboardPanel()
+        temporarilyRevealed = true
+        redrawStatusBarButton()
+        if let button = statusItem.button, !popover.isShown {
+            showPopover(relativeTo: button)
+        }
         return true
     }
 
-    private func createFallbackHUDWindow() {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 382, height: 662),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.delegate = self
-        panel.contentViewController = NSHostingController(rootView: PopoverDashboardView(vm: vm, isStandaloneWindow: true))
-
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: visible.maxX - 398, y: visible.maxY - 610))
-        }
-        self.hudWindow = panel
-    }
-
-    private func isStatusItemActuallyOnScreen() -> Bool {
-        guard let button = statusItem.button,
-              let btnWindow = button.window,
-              let screen = btnWindow.screen ?? NSScreen.main else {
-            return false
-        }
-        let f = btnWindow.frame
-        return f.width > 10 && f.minX >= screen.frame.minX && f.maxX <= screen.frame.maxX && btnWindow.isVisible
-    }
-
     private func showPopover(relativeTo button: NSStatusBarButton) {
+        popover.behavior = vm.isPopoverPinned ? .applicationDefined : .transient
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         NSApp.activate(ignoringOtherApps: true)
         vm.isPanelVisible = true
+        if !vm.isStandbySleeping {
+            Task { await vm.forceRefreshNow() }
+        }
 
         if let existing = outsideClickMonitor {
             NSEvent.removeMonitor(existing)
@@ -1076,7 +1171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.popover.isShown else { return }
+                guard let self, self.popover.isShown, !self.vm.isPopoverPinned else { return }
                 if self.popover.contentViewController?.view.window?.attachedSheet == nil {
                     self.popover.performClose(nil)
                 }
@@ -1084,44 +1179,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
-    private func presentDashboardOnLaunch() {
-        if isStatusItemActuallyOnScreen(), let button = statusItem.button {
-            showPopover(relativeTo: button)
-        } else {
-            showHUDWindow()
-        }
-    }
-
-    private func showHUDWindow() {
-        guard let panel = hudWindow else { return }
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: visible.maxX - 398, y: visible.maxY - panel.frame.height - 8))
-        }
-        panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        vm.isPanelVisible = true
-    }
-
-    private func toggleDashboardPanel() {
-        if popover.isShown {
-            popover.performClose(nil)
-            return
-        }
-        if let panel = hudWindow, panel.isVisible {
-            panel.orderOut(nil)
-            vm.isPanelVisible = false
-            return
-        }
-        presentDashboardOnLaunch()
-    }
-
     private func redrawStatusBarButton() {
-        guard let button = statusItem.button else { return }
+        let connected = vm.snapshot.isConnectedToNC03 || vm.localIP.hasPrefix("192.168.0.")
+        let shouldBeVisible = !(vm.autoHideWhenOffline && !connected && !popover.isShown && !temporarilyRevealed)
+        if statusItem.isVisible != shouldBeVisible {
+            statusItem.isVisible = shouldBeVisible
+        }
+        guard shouldBeVisible, let button = statusItem.button else { return }
+
         let appearanceName = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
         let isDark = (appearanceName == .darkAqua)
 
-        let connected = vm.snapshot.isConnectedToNC03 || vm.localIP.hasPrefix("192.168.0.") || vm.isDemoBoostMode
+        let shortGen: String = {
+            if !connected { return "--" }
+            let badge = vm.snapshot.networkTypeBadge
+            if badge.contains("5G") { return "5G" }
+            if badge.contains("4G") || badge.contains("LTE") { return "4G" }
+            return String(badge.prefix(3))
+        }()
+        let effectiveSignal = connected ? max(0, min(4, vm.snapshot.signalLevel)) : 0
+
+        let upLabel: String
+        let downLabel: String
+        if !connected {
+            upLabel = ""
+            downLabel = ""
+        } else if vm.densityMode == .ultraCompact {
+            upLabel = ByteFormatter.ultraShortSpeed(vm.currentUploadBps)
+            downLabel = ByteFormatter.ultraShortSpeed(vm.currentDownloadBps)
+        } else {
+            upLabel = ByteFormatter.speedString(vm.currentUploadBps, compact: true)
+            downLabel = ByteFormatter.speedString(vm.currentDownloadBps, compact: true)
+        }
+
+        var quantizedBars: [UInt8] = []
+        if connected && vm.densityMode == .full {
+            let recent = Array(vm.speedHistory.suffix(12))
+            let hasActivity = vm.currentDownloadBps > 0
+                || vm.currentUploadBps > 0
+                || recent.contains(where: { $0.downloadBps > 0 || $0.uploadBps > 0 })
+            if hasActivity {
+                let maxSpeed = max(recent.map { max($0.downloadBps, $0.uploadBps) }.max() ?? 1.0, 64 * 1024.0)
+                quantizedBars = recent.flatMap { s -> [UInt8] in
+                    let downQ = UInt8(min(32.0, max(0.0, (pow(s.downloadBps / maxSpeed, 0.55) * 32.0).rounded())))
+                    let upQ = UInt8(min(32.0, max(0.0, (pow(s.uploadBps / maxSpeed, 0.55) * 32.0).rounded())))
+                    return [downQ, upQ]
+                }
+            }
+        }
+
+        let signature = StatusBarRenderSignature(
+            isConnected: connected,
+            isDark: isDark,
+            densityMode: vm.densityMode,
+            shortGen: shortGen,
+            signalLevel: effectiveSignal,
+            upLabel: upLabel,
+            downLabel: downLabel,
+            quantizedBars: quantizedBars
+        )
+        guard signature != lastRenderSignature else { return }
+        lastRenderSignature = signature
+
         button.image = StatusBarRenderer.renderMenuBarImage(
             networkBadge: vm.snapshot.networkTypeBadge,
             signalLevel: vm.snapshot.signalLevel,
@@ -1138,18 +1257,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let event = NSApp.currentEvent else { return }
         if event.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(NSMenuItem(title: vm.t("切换悬浮毛玻璃窗口", "Toggle Floating HUD"), action: #selector(openFloatingHUD), keyEquivalent: "d"))
-            menu.addItem(NSMenuItem(title: vm.t("打开 NC03 网页后台 (192.168.0.1)", "Open NC03 WebUI (192.168.0.1)"), action: #selector(openRouterWebUI), keyEquivalent: "o"))
+            menu.addItem(NSMenuItem(
+                title: vm.t("立即同步状态", "Sync Now"),
+                action: #selector(syncNow),
+                keyEquivalent: "r"
+            ))
+            menu.addItem(NSMenuItem(
+                title: vm.t("打开 NC03 网页后台 (192.168.0.1)", "Open NC03 WebUI (192.168.0.1)"),
+                action: #selector(openRouterWebUI),
+                keyEquivalent: "o"
+            ))
+            if event.modifierFlags.contains(.option) {
+                menu.addItem(NSMenuItem(
+                    title: vm.t("复制底层 MGDB 诊断数据", "Copy MGDB Diagnostics"),
+                    action: #selector(copyMGDBDiagnostics),
+                    keyEquivalent: ""
+                ))
+            }
             menu.addItem(NSMenuItem.separator())
-            menu.addItem(NSMenuItem(title: vm.t("退出 PocketPulse", "Quit PocketPulse"), action: #selector(quitApp), keyEquivalent: "q"))
+            menu.addItem(NSMenuItem(
+                title: vm.t("退出 PocketPulse", "Quit PocketPulse"),
+                action: #selector(quitApp),
+                keyEquivalent: "q"
+            ))
             statusItem.menu = menu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
             return
-        }
-
-        if let panel = hudWindow, panel.isVisible {
-            panel.orderOut(nil)
         }
 
         if popover.isShown {
@@ -1159,9 +1293,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
-    @objc private func openFloatingHUD() {
-        popover.performClose(nil)
-        showHUDWindow()
+    @objc private func syncNow() {
+        Task { await vm.forceRefreshNow() }
+    }
+
+    @objc private func copyMGDBDiagnostics() {
+        vm.copyMGDBDiagnosticsToClipboard()
     }
 
     @objc private func openRouterWebUI() {
@@ -1175,6 +1312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func applicationDidResignActive(_ notification: Notification) {
+        guard !vm.isPopoverPinned else { return }
         if popover.isShown, popover.contentViewController?.view.window?.attachedSheet == nil {
             popover.performClose(nil)
         }
@@ -1185,36 +1323,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
         }
-        if hudWindow?.isVisible != true {
-            vm.isPanelVisible = false
-        }
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if !popover.isShown {
-            vm.isPanelVisible = false
-        }
+        vm.isPanelVisible = false
+        temporarilyRevealed = false
+        redrawStatusBarButton()
     }
 }
 
-@main
-struct PocketPulseMain {
-    static func main() {
-        let args = CommandLine.arguments
-        if let idx = args.firstIndex(of: "--render-previews") {
-            let outDir = (idx + 1 < args.count) ? args[idx + 1] : "docs"
-            MainActor.assumeIsolated {
-                let app = NSApplication.shared
-                app.setActivationPolicy(.prohibited)
-                do {
-                    try PreviewShowcaseRenderer.renderAll(to: outDir)
-                } catch {
-                    fputs("Preview render error: \(error)\n", stderr)
-                    Foundation.exit(1)
-                }
-            }
-            Foundation.exit(0)
-        }
+public enum PocketPulseAppRunner {
+    @MainActor
+    public static func run() {
         let app = NSApplication.shared
         app.delegate = AppDelegate.shared
         app.run()

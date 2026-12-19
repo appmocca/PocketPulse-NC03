@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT_DIR="$(pwd)"
 APP_BUNDLE="$PROJECT_DIR/dist/PocketPulse.app"
-VERSION="$(defaults read "$APP_BUNDLE/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "1.6.0")"
+VERSION="$(defaults read "$APP_BUNDLE/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "2.0.0")"
 DMG_NAME="PocketPulse-NC03-v${VERSION}.dmg"
 DMG_PATH="$PROJECT_DIR/dist/$DMG_NAME"
 STAGING_DIR="${POCKETPULSE_BUILD_DIR:-$HOME/Library/Caches/PocketPulse-NC03}/dmg_staging"
